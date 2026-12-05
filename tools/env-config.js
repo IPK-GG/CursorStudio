@@ -20,7 +20,7 @@ const ENVS = {
       selftest: true,
       cloudEnhance: true,
       localKeyStorage: true,
-      frameSequence: false
+      frameSequence: true
     },
     ai: { gatewayUrl: '', model: 'gpt-4o-mini', requireUserConsent: true },
     telemetry: { enabled: false }
@@ -33,7 +33,7 @@ const ENVS = {
       selftest: true,
       cloudEnhance: false,
       localKeyStorage: true,
-      frameSequence: false
+      frameSequence: true
     },
     ai: { gatewayUrl: '', model: 'gpt-4o-mini', requireUserConsent: true },
     telemetry: { enabled: false }
@@ -46,7 +46,7 @@ const ENVS = {
       selftest: true,
       cloudEnhance: true,
       localKeyStorage: false,
-      frameSequence: false
+      frameSequence: true
     },
     ai: { gatewayUrl: '__GATEWAY__', model: 'gpt-4o-mini', requireUserConsent: true },
     telemetry: { enabled: false }
@@ -59,7 +59,7 @@ const ENVS = {
       selftest: false,
       cloudEnhance: true,
       localKeyStorage: false,
-      frameSequence: false
+      frameSequence: true
     },
     ai: { gatewayUrl: '__GATEWAY__', model: 'gpt-4o-mini', requireUserConsent: true },
     telemetry: { enabled: false }

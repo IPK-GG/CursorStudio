@@ -1,4 +1,4 @@
-# 环境与发布制度
+﻿# 环境与发布制度
 
 本文是 Cursor Studio 的**环境唯一说明**。代码里不允许出现 `if (env === 'prod')` 这类判断，
 所有环境差异都写在 `tools/env-config.js`，构建时生成 `config/env.json`。
@@ -20,7 +20,7 @@
 | `selftest`（`?selftest=1` 入口） | ✅ | ✅ | ✅ | ❌ |
 | `cloudEnhance`（云端增强） | ✅ | ❌ | ✅ | ✅ |
 | `localKeyStorage`（浏览器存 key） | ✅ | ✅ | ❌ | ❌ |
-| `frameSequence`（多素材做动画帧，未上线） | ❌ | ❌ | ❌ | ❌ |
+| `frameSequence`（多素材做动画帧） | ✅ | ✅ | ✅ | ✅ |
 
 - 预发布/生产的 `cloudEnhance` 依赖 **网关**：`config/env.json` 的 `ai.gatewayUrl`，
   由 CI 的 environment secret `AI_GATEWAY_URL` 注入，前端永远拿不到模型 key。

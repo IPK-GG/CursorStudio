@@ -38,6 +38,14 @@ Run-Step '引擎单元测试（缩放/分类/抠图/风格/热点/编码）' {
   & $node (Join-Path $root 'test\engine.test.js')
 }
 
+Run-Step '云端调用路径（假 fetch，不花钱）' {
+  & $node (Join-Path $root 'test\ai.test.js')
+}
+
+Run-Step '主题包可安装性（install.inf / install.ps1 结构）' {
+  & $node (Join-Path $root 'test\theme.test.js')
+}
+
 Run-Step '编码器原始验收（v1 回归）' {
   & $node (Join-Path $root 'test\node-test.js')
 }

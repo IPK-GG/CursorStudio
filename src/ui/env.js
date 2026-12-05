@@ -16,7 +16,7 @@
       selftest: true,
       cloudEnhance: true,
       localKeyStorage: true,
-      frameSequence: false
+      frameSequence: true
     },
     ai: { gatewayUrl: '', model: 'gpt-4o-mini', requireUserConsent: true },
     telemetry: { enabled: false },

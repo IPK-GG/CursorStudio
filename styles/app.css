@@ -474,6 +474,122 @@ button, input, select { font: inherit; color: inherit; }
 }
 .sizes figcaption { font-size: 10px; color: var(--faint); font-variant-numeric: tabular-nums; }
 
+/* ------------------------------------------------------------ 动画帧 */
+
+.frames-panel {
+  padding: 12px 16px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+}
+.frames-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.frames-title { font-size: 12.5px; font-weight: 650; color: var(--ink-soft); }
+.frames-title .meta { color: var(--faint); font-weight: 500; }
+
+.frames-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.frame-card {
+  position: relative;
+  flex: none;
+  width: 56px;
+  border: 1.5px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 4px;
+  cursor: pointer;
+  transition: .14s;
+}
+.frame-card:hover { border-color: var(--line-strong); }
+.frame-card.active { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.frame-card .fc-img {
+  display: grid;
+  place-items: center;
+  height: 44px;
+  background:
+    conic-gradient(#20202a 0 25%, #262633 0 50%, #20202a 0 75%, #262633 0) 0 0/8px 8px;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.frame-card .fc-img canvas { display: block; }
+.frame-card .fc-idx {
+  position: absolute;
+  left: 5px;
+  bottom: 4px;
+  font-size: 9px;
+  font-family: var(--mono);
+  color: #fff;
+  background: rgba(0, 0, 0, .55);
+  border-radius: 4px;
+  padding: 0 4px;
+  line-height: 14px;
+}
+.frame-card .fc-move {
+  position: absolute;
+  top: 2px;
+  display: none;
+  border: none;
+  background: rgba(0, 0, 0, .6);
+  color: #fff;
+  font-size: 9px;
+  line-height: 14px;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  padding: 0;
+  cursor: pointer;
+}
+.frame-card .fc-move.prev { left: 2px; }
+.frame-card .fc-move.next { right: 2px; }
+.frame-card:hover .fc-move { display: block; }
+.frame-card .fc-del {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 17px;
+  height: 17px;
+  border: none;
+  border-radius: 50%;
+  background: var(--bad);
+  color: #fff;
+  font-size: 11px;
+  line-height: 17px;
+  padding: 0;
+  cursor: pointer;
+  opacity: 0;
+  transition: .15s;
+}
+.frame-card:hover .fc-del { opacity: 1; }
+
+.frames-hint { font-size: 11px; color: var(--faint); margin-top: 8px; }
+
+/* 素材卡上的「＋帧」按钮 */
+.thumb .addframe {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  font-size: 9px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  border: none;
+  background: rgba(28, 27, 25, .72);
+  color: #fff;
+  cursor: pointer;
+  opacity: 0;
+  transition: .15s;
+}
+.thumb:hover .addframe { opacity: 1; }
+.thumb .addframe:hover { background: var(--accent-strong); }
+
 /* ------------------------------------------------------------ 控件 */
 
 .controls { padding: 14px 16px 16px; display: grid; gap: 13px; }

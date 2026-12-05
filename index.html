@@ -106,6 +106,21 @@
 
       <div class="sizes" id="sizes"></div>
 
+      <div class="frames-panel" id="frames-panel" hidden>
+        <div class="frames-head">
+          <div class="frames-title">动画帧 <span class="meta" id="frame-count">0</span></div>
+          <div class="row">
+            <button class="btn tiny" id="btn-frame-play">⏸ 暂停</button>
+            <button class="btn tiny" id="btn-add-frame">＋ 用选中素材加一帧</button>
+          </div>
+        </div>
+        <div class="frames-strip" id="frames"></div>
+        <div class="frames-hint">
+          把不同素材依次加成帧，就得到多素材动画；点缩略图切帧，◀ ▶ 调顺序，× 删除。
+          2 帧及以上导出 `.ani`。
+        </div>
+      </div>
+
       <div class="controls">
         <div class="ctrl">
           <div class="ctrl-head"><span>风格预设</span><span class="val" id="preset-name">扁平</span></div>
@@ -148,8 +163,6 @@
         <div class="row" id="anim-row" hidden>
           <div class="ctrl-head"><span>动画帧率</span><span class="val" id="fps-val">8 fps</span></div>
           <input type="range" id="fps" min="3" max="30" value="8" style="width:150px">
-          <div class="grow"></div>
-          <button class="btn tiny" id="btn-add-frame">用当前素材加一帧</button>
         </div>
 
         <div class="row">

@@ -44,9 +44,13 @@
       frames: [],
       style: ST.preset('flat'),
       preset: 'flat',
+      styleVersion: 0,
+      cache: new Map(),
       hotspotMode: def ? def.kind : 'center',
       hotspotManual: false,
+      hotspotUV: null,
       hotspot: null,
+      view: null,
       fps: 8,
       rmbg: true,
       tol: 26,
@@ -235,7 +239,7 @@
         slot.preset = result.preset;
         slot.hotspotMode = o.hotspotMode || S.byId(id).kind;
         slot.hotspotManual = false;
-        applyMaster(slot, asset);
+        applyMaster(slot);
       });
       if (targets.indexOf(state.selected) < 0) state.selected = targets[0];
 
@@ -265,29 +269,64 @@
 
   /* ------------------------------------------------------ 槽位与渲染 */
 
-  function hotspotFor(asset, slot, meta) {
+  /**
+   * 渲染缓存：同一槽位的同一套 style 对同一素材只渲染一次。
+   * 动画帧多起来以后，切帧/切槽位都要靠它，否则每次都要重跑 512 母版。
+   */
+  function masterFor(slot, asset) {
+    if (!asset || !asset.subject) return null;
+    var key = asset.id + '#' + slot.styleVersion;
+    var hit = slot.cache.get(key);
+    if (hit) return hit;
+    var out = ST.render(asset.subject, slot.style, { master: MASTER });
+    var rec = { pixmap: out.pixmap, meta: out.meta };
+    if (slot.cache.size > 60) slot.cache.clear();
+    slot.cache.set(key, rec);
+    return rec;
+  }
+
+  /** 热点用「主体框内的归一化坐标」存，这样不同素材的每一帧都能各自换算。 */
+  function hotspotUVFor(slot, asset) {
+    if (slot.hotspotManual && slot.hotspotUV) return slot.hotspotUV;
     var sub = asset.subject;
-    var sw = sub.pixmap.w, sh = sub.pixmap.h;
-    // u/v 是相对主体包围盒（也就是 ST.render 用来裁切的那个框）的比例，
-    // 所以直接映射到 meta.dx/dw 上，不能再加一次 box.x 的偏移。
-    var hs = HS.autoHotspot(sub.mask, sw, sh, slot.hotspotMode, 96);
+    var hs = HS.autoHotspot(sub.mask, sub.pixmap.w, sub.pixmap.h, slot.hotspotMode, 96);
+    return { u: hs.u, v: hs.v };
+  }
+
+  function frameView(slot, index) {
+    var asset = assetById(slot.frames[index]);
+    var m = masterFor(slot, asset);
+    if (!m) return null;
+    var uv = hotspotUVFor(slot, asset);
     return {
-      x: Math.round(meta.dx + hs.u * meta.dw),
-      y: Math.round(meta.dy + hs.v * meta.dh),
-      u: hs.u, v: hs.v
+      asset: asset,
+      pixmap: m.pixmap,
+      meta: m.meta,
+      uv: uv,
+      hotspot: {
+        u: uv.u,
+        v: uv.v,
+        x: Math.round(m.meta.dx + uv.u * m.meta.dw),
+        y: Math.round(m.meta.dy + uv.v * m.meta.dh)
+      }
     };
   }
 
-  function applyMaster(slot, asset) {
-    if (!asset || !asset.subject) {
-      slot.master = null; slot.meta = null; slot.hotspot = null; slot.thumb = null;
+  function applyMaster(slot) {
+    if (!slot.frames.length) {
+      slot.master = null; slot.meta = null; slot.hotspot = null;
+      slot.thumb = null; slot.view = null;
       return;
     }
-    var out = ST.render(asset.subject, slot.style, { master: MASTER });
-    slot.master = out.pixmap;
-    slot.meta = out.meta;
-    if (!slot.hotspotManual) slot.hotspot = hotspotFor(asset, slot, out.meta);
-    slot.thumb = P.resize(out.pixmap, 34, 34);
+    var idx = Math.max(0, Math.min(state.frameIndex, slot.frames.length - 1));
+    state.frameIndex = idx;
+    var view = frameView(slot, idx);
+    slot.view = view;
+    slot.master = view ? view.pixmap : null;
+    slot.meta = view ? view.meta : null;
+    slot.hotspot = view ? view.hotspot : null;
+    var first = frameView(slot, 0);
+    slot.thumb = first ? P.resize(first.pixmap, 34, 34) : null;
   }
 
   function renderAssets() {
@@ -303,6 +342,13 @@
           onclick: function (e) {
             e.stopPropagation();
             removeAsset(a.id);
+          }
+        }),
+        D.el('button', {
+          class: 'addframe', text: '＋帧', title: '加入当前槽位的动画帧',
+          onclick: function (e) {
+            e.stopPropagation();
+            addFrameFromAsset(a.id);
           }
         })
       ]);
@@ -432,6 +478,9 @@
       var cur = slot.style.outline.color;
       sw.classList.toggle('active', c[0] === cur[0] && c[1] === cur[1] && c[2] === cur[2]);
     });
+
+    renderFramesBar();
+    syncPlayState();
   }
 
   function renderFacts() {
@@ -471,8 +520,9 @@
       slot.assetId = asset.id;
       slot.frames = [asset.id];
       slot.hotspotManual = false;
+      slot.hotspotUV = null;
       slot.hotspotMode = S.byId(slotId).kind;
-      applyMaster(slot, asset);
+      applyMaster(slot);
       if (state.selected === slotId) {
         renderPreview(); renderSizes(); renderControls();
       }
@@ -486,8 +536,13 @@
     state.assets = state.assets.filter(function (a) { return a.id !== id; });
     S.ORDER.forEach(function (sid) {
       var slot = state.slots[sid];
-      if (slot.assetId === id) {
-        slot.assetId = null; slot.frames = []; slot.master = null; slot.thumb = null; slot.hotspot = null;
+      slot.frames = slot.frames.filter(function (f) { return f !== id; });
+      if (slot.assetId === id) slot.assetId = slot.frames[0] || null;
+      slot.cache.clear();
+      if (!slot.frames.length) {
+        slot.assetId = null; slot.master = null; slot.thumb = null; slot.hotspot = null; slot.view = null;
+      } else {
+        applyMaster(slot);
       }
     });
     renderAssets();
@@ -499,6 +554,161 @@
     D.toast('已移除素材');
   }
 
+  /* -------------------------------------------------------- 动画帧 */
+
+  function frameTimeline() { return selectedSlot().frames; }
+
+  function selectFrame(i) {
+    var slot = selectedSlot();
+    if (i < 0 || i >= slot.frames.length) return;
+    state.frameIndex = i;
+    applyMaster(slot);
+    renderPreview();
+    renderSizes();
+    renderControls();
+  }
+
+  function moveFrame(i, dir) {
+    var slot = selectedSlot();
+    var j = i + dir;
+    if (j < 0 || j >= slot.frames.length) return;
+    var tmp = slot.frames[i];
+    slot.frames[i] = slot.frames[j];
+    slot.frames[j] = tmp;
+    if (state.frameIndex === i) state.frameIndex = j;
+    else if (state.frameIndex === j) state.frameIndex = i;
+    applyMaster(slot);
+    renderPreview();
+    renderSizes();
+    renderControls();
+    D.toast('第 ' + (i + 1) + ' 帧 ↔ 第 ' + (j + 1) + ' 帧');
+  }
+
+  function removeFrame(i) {
+    var slot = selectedSlot();
+    if (slot.frames.length <= 1) { D.toast('至少留一帧'); return; }
+    slot.frames.splice(i, 1);
+    if (state.frameIndex > i) state.frameIndex--;
+    if (state.frameIndex >= slot.frames.length) state.frameIndex = slot.frames.length - 1;
+    slot.assetId = slot.frames[0];
+    applyMaster(slot);
+    renderSlots();
+    renderPreview();
+    renderSizes();
+    renderControls();
+    renderFacts();
+  }
+
+  /** 把某个素材追加为当前槽位的一帧；槽位为空时等价于绑定。 */
+  function addFrameFromAsset(assetId) {
+    var slot = selectedSlot();
+    var asset = assetById(assetId);
+    if (!asset) return;
+    if (!window.CS.env || window.CS.env.feature('frameSequence')) {
+      if (!slot.frames.length) { bindAsset(asset, state.selected); return; }
+      if (slot.frames.length >= 30) { D.toast('最多 30 帧'); return; }
+      if (!asset.subject) { D.toast('这个素材还在处理，稍等一下'); return; }
+      slot.frames.push(asset.id);
+      state.frameIndex = slot.frames.length - 1;
+      applyMaster(slot);
+      renderPreview();
+      renderSizes();
+      renderControls();
+      renderSlots();
+      renderFacts();
+      D.toast('已加入第 ' + slot.frames.length + ' 帧（导出为 .ani）');
+    } else {
+      // 该环境关闭了多素材帧：保持旧行为，复制首帧
+      if (!slot.frames.length) { bindAsset(asset, state.selected); return; }
+      slot.frames.push(slot.frames[0]);
+      renderControls();
+      D.toast('已加入一帧');
+    }
+  }
+
+  function renderFramesBar() {
+    var slot = selectedSlot();
+    var panel = D.$('#frames-panel');
+    var strip = D.$('#frames');
+    if (!panel || !strip) return;
+
+    var allowFrames = !window.CS.env || window.CS.env.feature('frameSequence');
+    panel.hidden = !allowFrames || slot.frames.length === 0;
+    if (panel.hidden) return;
+
+    var count = D.$('#frame-count');
+    if (count) {
+      count.textContent = slot.frames.length + ' 帧' +
+        (slot.frames.length > 1 ? ' · ' + slot.fps + ' fps' : ' · 单帧不会打包成 .ani');
+    }
+
+    strip.innerHTML = '';
+    slot.frames.forEach(function (aid, i) {
+      var asset = assetById(aid);
+      var view = frameView(slot, i);
+      var card = D.el('div', {
+        class: 'frame-card' + (i === state.frameIndex ? ' active' : ''),
+        title: (asset ? asset.name : '') + ' · 第 ' + (i + 1) + ' 帧'
+      });
+      var box = D.el('div', { class: 'fc-img' });
+      if (view) {
+        var cv = document.createElement('canvas');
+        DRAW.paint(cv, P.resize(view.pixmap, 40, 40), 40);
+        box.appendChild(cv);
+      }
+      card.appendChild(box);
+      card.appendChild(D.el('span', { class: 'fc-idx', text: String(i + 1) }));
+
+      if (i > 0) {
+        card.appendChild(D.el('button', {
+          class: 'fc-move prev', text: '◀', title: '前移',
+          onclick: function (e) { e.stopPropagation(); moveFrame(i, -1); }
+        }));
+      }
+      if (i < slot.frames.length - 1) {
+        card.appendChild(D.el('button', {
+          class: 'fc-move next', text: '▶', title: '后移',
+          onclick: function (e) { e.stopPropagation(); moveFrame(i, 1); }
+        }));
+      }
+      card.appendChild(D.el('button', {
+        class: 'fc-del', text: '×', title: '删除这一帧',
+        onclick: function (e) { e.stopPropagation(); removeFrame(i); }
+      }));
+      card.addEventListener('click', function () { selectFrame(i); });
+      strip.appendChild(card);
+    });
+  }
+
+  function syncPlayState() {
+    var slot = selectedSlot();
+    var btn = D.$('#btn-frame-play');
+    if (btn) {
+      btn.hidden = slot.frames.length < 2;
+      btn.textContent = state.playing ? '⏸ 暂停' : '▶ 播放';
+    }
+  }
+
+  var playTimer = null;
+  var playLast = 0;
+
+  function startPlayLoop() {
+    if (playTimer) return;
+    playTimer = setInterval(function () {
+      var slot = selectedSlot();
+      if (!state.playing || slot.frames.length < 2) { playLast = 0; return; }
+      var now = Date.now();
+      if (!playLast) { playLast = now; return; }
+      if (now - playLast < 1000 / Math.max(1, slot.fps || 8)) return;
+      playLast = now;
+      state.frameIndex = (state.frameIndex + 1) % slot.frames.length;
+      applyMaster(slot);
+      renderPreview();
+      renderSizes();
+      renderFramesBar();
+    }, 60);
+  }
+
   /* -------------------------------------------------------- 控制面板 */
 
   function updateSelectedStyle(mutator) {
@@ -506,8 +716,9 @@
     if (!slot.assetId) { D.toast('先给这个槽位绑定一张图'); return; }
     mutator(slot.style);
     slot.preset = null;
+    slot.styleVersion++;
     var asset = activeAsset();
-    applyMaster(slot, asset);
+    applyMaster(slot);
     renderPreview();
     renderSizes();
     renderControls();
@@ -574,7 +785,7 @@
       var slot = selectedSlot();
       slot.hotspotMode = b.dataset.mode;
       slot.hotspotManual = false;
-      applyMaster(slot, activeAsset());
+      applyMaster(slot);
       renderPreview();
       renderControls();
     });
@@ -583,7 +794,7 @@
       var slot = selectedSlot();
       slot.hotspotMode = 'center';
       slot.hotspotManual = false;
-      applyMaster(slot, activeAsset());
+      applyMaster(slot);
       renderPreview();
       renderControls();
     });
@@ -597,11 +808,14 @@
     });
 
     D.$('#btn-add-frame').addEventListener('click', function () {
-      var slot = selectedSlot();
-      if (!slot.assetId) { D.toast('先绑一张图'); return; }
-      slot.frames.push(slot.assetId);
-      renderControls(); renderSlots();
-      D.toast('已加入第 ' + slot.frames.length + ' 帧（导出为 .ani）');
+      var id = state.picked || selectedSlot().assetId || (state.assets[0] && state.assets[0].id);
+      if (!id) { D.toast('先添加素材'); return; }
+      addFrameFromAsset(id);
+    });
+
+    D.$('#btn-frame-play').addEventListener('click', function () {
+      state.playing = !state.playing;
+      syncPlayState();
     });
 
     D.$('#presets').addEventListener('click', function (e) {
@@ -624,17 +838,19 @@
     var cv = D.$('#preview');
     var dragging = false;
 
+    // 拖拽记录的是「主体框内的归一化坐标」，这样每一帧都能各自换算成自己的热点
     function setFromEvent(e) {
       var slot = selectedSlot();
-      if (!slot.master) return;
+      if (!slot.master || !slot.meta) return;
       var rect = cv.getBoundingClientRect();
       var x = (e.clientX - rect.left) / rect.width * MASTER;
       var y = (e.clientY - rect.top) / rect.height * MASTER;
-      slot.hotspot = {
-        x: Math.round(Math.max(0, Math.min(MASTER - 1, x))),
-        y: Math.round(Math.max(0, Math.min(MASTER - 1, y)))
+      slot.hotspotUV = {
+        u: Math.min(1, Math.max(0, (x - slot.meta.dx) / Math.max(1, slot.meta.dw))),
+        v: Math.min(1, Math.max(0, (y - slot.meta.dy) / Math.max(1, slot.meta.dh)))
       };
       slot.hotspotManual = true;
+      applyMaster(slot);
       DRAW.paintPreview(cv, slot.master, slot.hotspot, { size: cv.clientWidth || 360 });
       renderControls();
     }
@@ -698,14 +914,14 @@
         if (presetOp) slot.preset = presetOp.params.preset;
         else slot.preset = null;
         var asset = assetById(slot.assetId);
-        if (asset && asset.subject) applyMaster(slot, asset);
+        if (asset && asset.subject) applyMaster(slot);
       }
       special.forEach(function (op) {
         if (op.type === 'hotspot') {
           slot.hotspotMode = op.params.mode;
           slot.hotspotManual = false;
           var a2 = assetById(slot.assetId);
-          if (a2 && a2.subject) applyMaster(slot, a2);
+          if (a2 && a2.subject) applyMaster(slot);
         } else if (op.type === 'fps') {
           slot.fps = op.params.fps;
         } else if (op.type === 'rmbg') {
@@ -759,7 +975,7 @@
         if (res.removeBackground === false) slot.rmbg = false;
         var a = assetById(slot.assetId);
         if (a && a.subject) {
-          applyMaster(slot, a);
+          applyMaster(slot);
           if (res.hotspot) {
             var meta = slot.meta;
             slot.hotspot = {
@@ -781,10 +997,15 @@
 
   function frameMasters(slot) {
     return slot.frames.map(function (aid) {
-      var asset = assetById(aid);
-      if (!asset || !asset.subject) return null;
-      return ST.render(asset.subject, slot.style, { master: MASTER }).pixmap;
+      var m = masterFor(slot, assetById(aid));
+      return m ? m.pixmap : null;
     }).filter(Boolean);
+  }
+
+  /** 导出用的热点：按第一帧的几何换算成母版像素 */
+  function exportHotspot(slot) {
+    var first = slot.frames.length ? frameView(slot, 0) : null;
+    return first ? first.hotspot : { x: Math.round(MASTER / 2), y: Math.round(MASTER / 2) };
   }
 
   function exportSlot(id) {
@@ -792,7 +1013,7 @@
     if (!slot.frames.length) { setStatus('这个槽位还没有绑定图片', true); return Promise.resolve(); }
     setStatus('正在生成 ' + id + '…');
     var masters = frameMasters(slot);
-    var hotspot = slot.hotspot || { x: MASTER / 2, y: MASTER / 2 };
+    var hotspot = exportHotspot(slot);
 
     if (masters.length <= 1) {
       return TH.buildEntries(masters[0], hotspot, { encodePng: DRAW.encodePng }).then(function (bytes) {
@@ -832,7 +1053,7 @@
       return {
         id: id,
         frames: frameMasters(slot),
-        hotspot: slot.hotspot || { x: MASTER / 2, y: MASTER / 2 },
+        hotspot: exportHotspot(slot),
         fps: slot.fps
       };
     }).filter(function (it) { return it.frames.length > 0; });
@@ -981,6 +1202,7 @@
     renderPreview();
     renderControls();
     renderFacts();
+    startPlayLoop();
     setAgentState('待命');
     setStatus('');
 
@@ -1100,10 +1322,65 @@
       handleCommand('去掉描边');
       ok('改稿：去掉描边', state.slots.Arrow.style.outline.on === false, 'before=' + before);
 
-      var fails = log.filter(function (l) { return l.indexOf('FAIL') === 0; }).length;
-      log.push('----');
-      log.push(fails ? '共 ' + fails + ' 项失败' : '全部通过');
-      pre.textContent = log.join('\n');
+      // ---------- 多素材动画帧 ----------
+      var firstAssetId = state.assets[0].id;
+      return synthImageFile(240).then(function (f2) {
+        return addFiles([f2]);
+      }).then(function () {
+        ok('第二张素材导入', state.assets.length === 2, 'assets=' + state.assets.length);
+
+        selectSlot('Arrow');
+        var framesBefore = state.slots.Arrow.frames.length;
+        addFrameFromAsset(firstAssetId);
+        ok('多素材加帧', state.slots.Arrow.frames.length === framesBefore + 1,
+          framesBefore + ' → ' + state.slots.Arrow.frames.length);
+
+        var v0 = frameView(state.slots.Arrow, 0);
+        var v1 = frameView(state.slots.Arrow, 1);
+        ok('两帧确实来自不同素材（诊断 ' + JSON.stringify({assets: state.assets.map(function(a){return a.id}), frames: state.slots.Arrow.frames.slice()}) + '）', v0.asset.id !== v1.asset.id,
+          v0.asset.name + ' / ' + v1.asset.name);
+        ok('每帧有各自的母版与热点', v0.pixmap !== v1.pixmap && v1.hotspot.x >= 0 && v1.hotspot.x < 512,
+          'hotspot1=' + v1.hotspot.x + ',' + v1.hotspot.y);
+
+        var firstIdBefore = state.slots.Arrow.frames[0];
+        moveFrame(1, -1);
+        ok('帧可以换序', state.slots.Arrow.frames[0] !== firstIdBefore,
+          'now first=' + state.slots.Arrow.frames[0]);
+
+        // 打一个真 .ani：两帧、各 5 档
+        var hs = exportHotspot(state.slots.Arrow);
+        var jobs = state.slots.Arrow.frames.map(function (aid) {
+          var m = masterFor(state.slots.Arrow, assetById(aid));
+          return TH.buildEntries(m.pixmap, hs, {
+            sizes: TH.SIZES_ANIM, pngFrom: TH.PNG_FROM_ANIM, encodePng: DRAW.encodePng
+          });
+        });
+        return Promise.all(jobs).then(function (curs) {
+          var ani = TH.buildAni(curs, { fps: 8, name: 'selftest' });
+          var nFrames = -1;
+          var adv = new DataView(ani.buffer, ani.byteOffset, ani.byteLength);
+          var pos = 12;
+          while (pos + 8 <= ani.length) {
+            var id = String.fromCharCode(ani[pos], ani[pos + 1], ani[pos + 2], ani[pos + 3]);
+            var sz = adv.getUint32(pos + 4, true);
+            if (id === 'anih') { nFrames = adv.getUint32(pos + 12, true); break; }
+            pos += 8 + sz + (sz & 1);
+          }
+          ok('.ani 打包 2 帧', nFrames === 2, 'nFrames=' + nFrames);
+          ok('.ani 体积可控', ani.length < 1024 * 1024, (ani.length / 1024).toFixed(1) + ' KB');
+
+          var beforeLen = state.slots.Arrow.frames.length;
+          removeFrame(0);
+          ok('帧可以删除', state.slots.Arrow.frames.length === beforeLen - 1,
+            beforeLen + ' → ' + state.slots.Arrow.frames.length);
+          ok('删帧后仍能出图', !!state.slots.Arrow.master);
+
+          var fails = log.filter(function (l) { return l.indexOf('FAIL') === 0; }).length;
+          log.push('----');
+          log.push(fails ? '共 ' + fails + ' 项失败' : '全部通过');
+          pre.textContent = log.join('\n');
+        });
+      });
     }).catch(function (e) {
       log.push('FAIL 异常: ' + (e && e.stack || e));
       pre.textContent = log.join('\n');
