@@ -117,9 +117,13 @@
    */
   function analyzeImage(pixmap, cfg, toDataUrl) {
     var conf = cfg || loadConfig();
-    if (!conf.apiKey) return Promise.resolve({ ok: false, error: '没有配置 API key' });
+    // 预发布/生产走部署方网关：前端不接触 key
+    var gateway = String(conf.gatewayUrl || '').trim();
+    if (!gateway && !conf.apiKey) return Promise.resolve({ ok: false, error: '没有配置 API key' });
 
-    var url = String(conf.baseUrl || '').replace(/\/+$/, '') + '/chat/completions';
+    var url = gateway
+      ? (/\/chat\/completions\/?$/.test(gateway) ? gateway : gateway.replace(/\/+$/, '') + '/chat/completions')
+      : String(conf.baseUrl || '').replace(/\/+$/, '') + '/chat/completions';
     var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     var timer = controller ? setTimeout(function () { controller.abort(); }, conf.timeoutMs || 45000) : null;
 
@@ -138,13 +142,13 @@
       ]
     };
 
+    var headers = { 'Content-Type': 'application/json' };
+    if (!gateway) headers['Authorization'] = 'Bearer ' + conf.apiKey;
+
     var started = Date.now();
     return fetch(url, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + conf.apiKey
-      },
+      headers: headers,
       body: JSON.stringify(body),
       signal: controller ? controller.signal : undefined
     }).then(function (res) {

@@ -92,12 +92,47 @@ const must = [
   'src/engine/pixmap.js', 'src/engine/analyze.js', 'src/engine/saliency.js',
   'src/engine/segment.js', 'src/engine/stylize.js', 'src/engine/hotspot.js',
   'src/engine/slots.js', 'src/engine/theme.js', 'src/engine/agent.js', 'src/engine/ai.js',
-  'src/ui/app.js', 'src/ui/draw.js', 'src/ui/dom.js', 'src/ui/settings.js'
+  'src/ui/app.js', 'src/ui/draw.js', 'src/ui/dom.js', 'src/ui/settings.js', 'src/ui/env.js',
+  'tools/build.js', 'tools/env-config.js', 'tools/serve.js',
+  'config/env.default.json', 'VERSION', 'LICENSE',
+  'CONTRIBUTING.md', 'SECURITY.md', 'CHANGELOG.md', 'docs/ENVIRONMENTS.md',
+  'docker/Dockerfile', 'docker/nginx.conf', 'docker-compose.yml',
+  '.github/workflows/ci.yml', '.github/workflows/deploy.yml',
+  '.github/CODEOWNERS', '.github/PULL_REQUEST_TEMPLATE.md'
 ];
 const missingFiles = must.filter(f => !fs.existsSync(path.join(ROOT, f)));
 if (missingFiles.length) {
   console.log('!! 缺少关键文件：' + missingFiles.join(', '));
   process.exitCode = 1;
 } else {
-  console.log('✓ 关键文件齐全');
+  console.log('✓ 关键文件齐全（' + must.length + ' 项）');
+}
+
+/* ------------------------------------- 5. 工程制度：CI 与部署必须守住 */
+
+const ci = fs.readFileSync(path.join(ROOT, '.github/workflows/ci.yml'), 'utf8');
+const deploy = fs.readFileSync(path.join(ROOT, '.github/workflows/deploy.yml'), 'utf8');
+const ciIssues = [];
+if (!/test\/engine\.test\.js/.test(ci)) ciIssues.push('CI 没跑引擎单测');
+if (!/test\/build\.test\.js/.test(ci)) ciIssues.push('CI 没跑环境矩阵');
+if (!/windows-latest/.test(ci)) ciIssues.push('CI 没有 Windows 真机 job');
+if (!/win-verify-v2\.py/.test(ci)) ciIssues.push('CI 没跑 Windows API 验收');
+if (!/cdp-selftest\.js/.test(ci)) ciIssues.push('CI 没跑浏览器端到端');
+if (!/environment:/.test(deploy)) ciIssues.push('部署工作流没有 environment 审批门');
+if (!/deploy-pages/.test(deploy)) ciIssues.push('部署工作流没有发布 Pages');
+if (ciIssues.length) {
+  console.log('!! 工程制度检查未通过：' + ciIssues.join('；'));
+  process.exitCode = 1;
+} else {
+  console.log('✓ CI / 部署工作流满足制度要求');
+}
+
+// 生产环境不得在前端留 key 存储
+const cfgSrc = fs.readFileSync(path.join(ROOT, 'tools/env-config.js'), 'utf8');
+const prodBlock = cfgSrc.split('prod:')[1] || '';
+if (!/localKeyStorage:\s*false/.test(prodBlock) || !/selftest:\s*false/.test(prodBlock)) {
+  console.log('!! 生产环境必须关闭 localKeyStorage 与 selftest');
+  process.exitCode = 1;
+} else {
+  console.log('✓ 生产环境已关闭本机 key 存储与自检入口');
 }

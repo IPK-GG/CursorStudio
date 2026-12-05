@@ -1,0 +1,8 @@
+# 代码归属：涉及这些路径的 PR 会自动请求对应负责人 review
+*                       @IPK-GG
+
+/src/engine/            @IPK-GG
+/src/ui/                @IPK-GG
+/tools/                 @IPK-GG
+/.github/workflows/     @IPK-GG
+/docs/                  @IPK-GG

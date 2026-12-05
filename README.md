@@ -147,29 +147,70 @@ src/
     png.js              最小 PNG 编码器（仅测试用，浏览器走 canvas）
   ui/
     dom.js / draw.js    DOM 糖、canvas 绘制
+    env.js              运行时环境配置（读 config/env.json，附带环境徽标）
     app.js              工作台控制器：上传、流水线、槽位、改稿、导出、自检
-    settings.js         云端凭据与本地偏好
+    settings.js         云端凭据、本地偏好、按环境收口设置项
+config/env.default.json 环境默认值（file:// 打开时的兜底）
+tools/
+  env-config.js         四套环境的唯一事实来源
+  build.js              零依赖构建：dist/<env> + config/env.json + health.json
+  serve.js              零依赖静态服务器
+docker/                 Dockerfile + nginx.conf（安全头、gzip、health 探针）
+docker-compose.yml      dev/test/staging/prod 四个服务
+docs/ENVIRONMENTS.md    环境矩阵、分支模型、晋级与回滚制度
+.github/workflows/      ci.yml（4 个 job）、deploy.yml（Pages + 环境审批）
 test/                   验收脚本（见下）
 ```
 
 ---
 
+## 环境与发布（企业级流程）
+
+四套环境，**差异只写在 `tools/env-config.js`**，代码里不出现 `if (env === 'prod')`：
+
+| 环境 | 用途 | 自检入口 `?selftest=1` | 云端增强 | 浏览器存 key |
+| --- | --- | --- | --- | --- |
+| `dev` | 本地开发、调试 | ✅ | ✅ 直连 | ✅ |
+| `test` | CI / QA，跑全量自动化 | ✅ | ❌ 禁止计费调用 | ✅ |
+| `staging` | 上线前 UAT，贴近线上 | ✅ | ✅ 走网关 | ❌ |
+| `prod` | 对外正式服务 | ❌ 关闭 | ✅ 走网关 | ❌ |
+
+页面顶栏会显示当前环境徽标（DEV / TEST / STAGING / PROD），构建产物自带
+`config/env.json` 与 `health.json`（含版本号与 git sha）。
+
+```powershell
+node tools/serve.js                                  # 本地开发（dev 配置）
+node tools/build.js --env prod --out dist/prod       # 构建生产产物
+node tools/serve.js --dir dist/prod --port 8080      # 以线上视角验证
+docker compose up -d prod                            # 容器部署 → http://127.0.0.1:18080
+```
+
+- CI：`.github/workflows/ci.yml`（单元 / Windows 真机 / 浏览器 / 环境矩阵 四个 job）
+- 发布：`.github/workflows/deploy.yml`，Pages 单站点按 `/`(prod) `/staging/` `/test/` `/dev/` 分发，
+  **prod 走 GitHub Environment 审批门**
+- 分支与晋级：`feature/* → develop → release/* → staging → tag v* → prod`，
+  规则、回滚、验收清单见 [docs/ENVIRONMENTS.md](docs/ENVIRONMENTS.md)
+
+
+
 ## 验收
 
 ```powershell
-# 7 步全跑（引擎、真机 API、安装脚本）
+# 全量（引擎 / 真机 API / 安装脚本 / 环境矩阵）
 powershell -NoProfile -ExecutionPolicy Bypass -File test\run-all.ps1
 
-# 再加无头浏览器端到端（页面自检 17 项 + 截图）
+# 再加浏览器端到端（页面自检 17 项 + 环境端到端 + 截图）
 powershell -NoProfile -ExecutionPolicy Bypass -File test\run-all.ps1 -Browser
 ```
 
 | 步骤 | 脚本 | 验什么 |
 | --- | --- | --- |
-| 静态检查 | `test/static-check.js` | HTML 引用的 15 个脚本都存在且顺序正确；UI 里 59 个 `$('#id')` 都能在 HTML 找到；顺带生成真的 `install.ps1` / `install.inf` |
+| 静态检查 | `test/static-check.js` | 16 个脚本存在且顺序正确；59 个 `$('#id')` 引用对得上；关键文件 33 项齐全；**CI/部署工作流满足制度**（prod 必须关自检、关本机 key 存储） |
 | 引擎单测 | `test/engine.test.js` | **46 项**：预乘缩放不发黑、四类背景分类（含平滑渐变）、图片限制、显著性框、抠图（纯色/复杂/透明/空洞填充）、描边阴影单色像素化、热点、`.cur`/`.ani`/zip 结构、云端 JSON 解析与越界夹取 |
 | 编码器回归 | `test/node-test.js` | v1 的 7 档 DIB、混合 PNG、8 帧 `.ani`、含中文名 zip |
 | 端到端导出 | `test/e2e-export.js` | 用**引擎**（不是手写字节）生成真实 `.cur` / `.ani` / 主题 zip 并解包 |
+| 环境矩阵 | `test/build.test.js` | **35 项**：四套环境逐个构建，校验 env.json / health.json / 版本 / sha / 开关矩阵 / robots / 网关注入 / 未知环境拒绝构建 |
+| 环境端到端 | `test/env-e2e.ps1` | test 产物经 HTTP 服务跑 17 项自检；prod 产物验证「`?selftest=1` 被环境开关挡住」 |
 | 真机 API | `test/win-verify-v2.py` | `LoadCursorFromFileW` 载入引擎产物、`GetIconInfo` 热点与目录项逐字节对齐、`LoadImageW` 48–256 各档真的拿到该尺寸、`.ani` 能载入、zip CRC + `install.inf` 方案串 17 段 |
 | 编码器真机 | `test/win-verify.py` | v1 编码器的同类验证（回归） |
 | 安装脚本 | `test/installer-test.ps1` | 内存桩顶掉注册表写入和 `SPI_SETCURSORS`，真实执行生成的 `install.ps1`：部分安装 3 槽位、全绑定 17 槽位方案串、`Scheme Source=2`、默认值=方案名 |

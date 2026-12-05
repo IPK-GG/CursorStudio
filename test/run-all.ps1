@@ -46,6 +46,10 @@ Run-Step '端到端：引擎产出 .cur/.ani/主题 zip' {
   & $node (Join-Path $root 'test\e2e-export.js')
 }
 
+Run-Step '环境构建矩阵（dev / test / staging / prod）' {
+  & $node (Join-Path $root 'test\build.test.js')
+}
+
 Run-Step 'Windows API 真机载入（v2 引擎产物）' {
   if (-not $python) { Write-Host '跳过：没找到 python'; return }
   & $python (Join-Path $root 'test\win-verify-v2.py')
@@ -64,6 +68,9 @@ Run-Step '安装脚本实测（注册表用内存桩）' {
 if ($Browser) {
   Run-Step '无头浏览器端到端（页面自检 + 截图）' {
     & (Join-Path $root 'test\browser.ps1')
+  }
+  Run-Step '环境端到端（test 产物 + prod 拦截自检）' {
+    & (Join-Path $root 'test\env-e2e.ps1')
   }
 } else {
   Write-Host ''

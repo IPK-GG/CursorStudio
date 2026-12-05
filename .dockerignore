@@ -1,0 +1,11 @@
+.git
+.gitignore
+.github
+.tmp
+dist
+test/out
+test/fixtures
+node_modules
+docker-compose.yml
+docs
+*.md

@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    name: 单元 / 静态 / 构建（Ubuntu）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: 静态检查
+        run: node test/static-check.js
+      - name: 引擎单元测试
+        run: node test/engine.test.js
+      - name: 编码器回归
+        run: node test/node-test.js
+      - name: 端到端导出（引擎产出真实文件）
+        run: node test/e2e-export.js
+      - name: 四套环境构建与配置矩阵
+        run: node test/build.test.js
+
+  windows:
+    name: Windows 真机 API 与安装脚本
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: node test/static-check.js
+      - run: node test/node-test.js
+      - run: node test/e2e-export.js
+      - name: LoadCursorFromFile / LoadImage 验收（v2 引擎产物）
+        run: python test/win-verify-v2.py
+      - name: LoadCursorFromFile 验收（v1 编码器产物）
+        run: python test/win-verify.py
+      - name: 安装脚本实测（内存桩，不碰真实注册表）
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File test/installer-test.ps1
+
+  browser:
+    name: 浏览器端到端（test 环境产物）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: 构建 test 环境
+        run: node tools/build.js --env test --out dist/test
+      - name: 起本地静态服务
+        run: nohup node tools/serve.js --dir dist/test --port 8080 > /tmp/serve.log 2>&1 &
+      - name: 等待服务可用
+        run: |
+          for i in $(seq 1 20); do
+            if curl -sf http://127.0.0.1:8080/health.json > /dev/null; then echo "up"; break; fi
+            sleep 0.5
+          done
+          curl -sf http://127.0.0.1:8080/health.json
+      - name: 页面自检（17 项）+ 截图
+        run: node test/cdp-selftest.js --launch --url "http://127.0.0.1:8080/index.html?selftest=1"
+      - name: 上传截图
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-screenshots
+          path: test/out/*.png
+          if-no-files-found: ignore

@@ -54,16 +54,63 @@
     };
   }
 
+  function envConfig() {
+    return window.CS && window.CS.env ? window.CS.env.get() : null;
+  }
+
+  function gatewayUrl() {
+    var env = envConfig();
+    return env && env.ai && env.ai.gatewayUrl ? env.ai.gatewayUrl : '';
+  }
+
+  /**
+   * 按环境收口设置页：
+   *  - 生产/预发布：不暴露 key 输入，云端增强走部署方网关
+   *  - 测试环境：关闭云端增强（避免 CI 产生费用）
+   */
+  function applyEnvPolicies() {
+    var env = envConfig();
+    if (!env) return;
+    var allowCloud = env.features.cloudEnhance !== false;
+    var allowLocalKey = env.features.localKeyStorage !== false;
+    var gateway = gatewayUrl();
+
+    var cloudRow = document.querySelector('.cloud-row');
+    if (cloudRow) cloudRow.hidden = !allowCloud;
+
+    var keyField = D.$('#ai-key') ? D.$('#ai-key').closest('.field') : null;
+    var baseField = D.$('#ai-base') ? D.$('#ai-base').closest('.field') : null;
+    var modelField = D.$('#ai-model') ? D.$('#ai-model').closest('.field') : null;
+    var enabledField = D.$('#ai-enabled') ? D.$('#ai-enabled').closest('.field') : null;
+
+    if (!allowLocalKey) {
+      [keyField, baseField, modelField].forEach(function (f) { if (f) f.hidden = true; });
+      if (enabledField) enabledField.hidden = true;
+      var save = D.$('#btn-ai-save');
+      var test = D.$('#btn-ai-test');
+      if (save) save.hidden = true;
+      if (test) test.hidden = true;
+      setAiStatus(gateway ? '网关模式：由部署方托管凭据，无需填写 key' : '本环境未配置云端网关');
+    }
+  }
+
   function notifyCloudState() {
     var cfg = AI.loadConfig();
+    var env = envConfig();
+    var gateway = gatewayUrl();
+    var allowed = !env || env.features.cloudEnhance !== false;
     var btn = D.$('#btn-cloud');
     var note = D.$('#cloud-note');
-    var ready = cfg.enabled && cfg.apiKey;
-    if (btn) btn.disabled = !ready;
+    var ready = allowed && (gateway ? true : (cfg.enabled && cfg.apiKey));
+    if (btn) {
+      btn.disabled = !ready;
+      btn.hidden = !allowed;
+    }
     if (note) {
-      note.textContent = ready
-        ? '会把缩略图发给 ' + (cfg.model || '你的模型') + '（每次一张，产生费用）'
-        : '设置里填了 API key 才能用（会产生费用）';
+      if (!allowed) note.textContent = '本环境已关闭云端增强';
+      else if (gateway) note.textContent = '经部署方网关调用（前端不接触 key，仍会产生费用）';
+      else if (ready) note.textContent = '会把缩略图发给 ' + (cfg.model || '你的模型') + '（每次一张，产生费用）';
+      else note.textContent = '设置里填了 API key 才能用（会产生费用）';
     }
   }
 
@@ -157,6 +204,7 @@
     wire: wire,
     fillPrefsForm: fillPrefsForm,
     fillAiForm: fillAiForm,
+    applyEnvPolicies: applyEnvPolicies,
     notifyCloudState: notifyCloudState,
     currentAiConfig: currentAiConfig,
     setAiStatus: setAiStatus

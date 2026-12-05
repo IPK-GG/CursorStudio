@@ -1,0 +1,58 @@
+# 四套环境各起一个容器。
+#
+# 走「本地已有 nginx 镜像 + 挂载构建产物」的方式：不依赖任何 registry 拉取，内网/离线也能起。
+# 需要打成自包含镜像时再用 docker/Dockerfile（要能访问镜像源）。
+#
+#   1) 先构建产物
+#      node tools/build.js --env prod    --out dist/prod
+#      node tools/build.js --env staging --out dist/staging
+#      node tools/build.js --env test    --out dist/test
+#      node tools/build.js --env dev     --out dist/dev
+#
+#   2) 起容器（镜像源不同可覆盖 NGINX_IMAGE）
+#      docker compose up -d prod        # http://127.0.0.1:18080
+#      docker compose up -d staging     # http://127.0.0.1:18081
+#      docker compose up -d test        # http://127.0.0.1:18082
+#      docker compose up -d dev         # http://127.0.0.1:18083
+
+name: cursor-studio
+
+x-nginx: &nginx
+  image: ${NGINX_IMAGE:-nginx:latest}
+  pull_policy: never
+  restart: unless-stopped
+  volumes:
+    - ./docker/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+
+services:
+  prod:
+    <<: *nginx
+    ports:
+      - "18080:80"
+    volumes:
+      - ./docker/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./dist/prod:/usr/share/nginx/html:ro
+
+  staging:
+    <<: *nginx
+    ports:
+      - "18081:80"
+    volumes:
+      - ./docker/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./dist/staging:/usr/share/nginx/html:ro
+
+  test:
+    <<: *nginx
+    ports:
+      - "18082:80"
+    volumes:
+      - ./docker/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./dist/test:/usr/share/nginx/html:ro
+
+  dev:
+    <<: *nginx
+    ports:
+      - "18083:80"
+    volumes:
+      - ./docker/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./dist/dev:/usr/share/nginx/html:ro

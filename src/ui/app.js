@@ -732,7 +732,13 @@
       var asset = activeAsset();
       if (!asset || !asset.subject) { D.toast('先放一张图并跑完流水线'); return; }
       var cfg = AI.loadConfig();
-      if (!cfg.enabled || !cfg.apiKey) { D.toast('先在设置里填 API key'); return; }
+      var envCfg = window.CS.env ? window.CS.env.get() : null;
+      if (envCfg && envCfg.ai && envCfg.ai.gatewayUrl) cfg.gatewayUrl = envCfg.ai.gatewayUrl;
+      if (envCfg && envCfg.features && envCfg.features.cloudEnhance === false) {
+        D.toast('本环境已关闭云端增强');
+        return;
+      }
+      if (!cfg.gatewayUrl && (!cfg.enabled || !cfg.apiKey)) { D.toast('先在设置里填 API key'); return; }
 
       btn.disabled = true;
       btn.textContent = '请求中…';
@@ -953,7 +959,7 @@
     });
   }
 
-  function boot() {
+  function boot(cfg) {
     if (!window.CS || !window.CS.agent) {
       document.body.innerHTML = '<p style="padding:40px">引擎没加载成功：检查 src/engine/ 下的脚本顺序。</p>';
       return;
@@ -965,6 +971,7 @@
     wirePreviewDrag();
     wireCloud();
     SET.wire();
+    SET.applyEnvPolicies();
     SET.fillAiForm();
     SET.notifyCloudState();
     D.$('#theme-name').value = state.themeName;
@@ -980,7 +987,10 @@
     window.addEventListener('hashchange', route);
     route();
 
-    if (location.search.indexOf('selftest') >= 0) runSelfTest();
+    // 自检入口按环境开关：生产环境关闭
+    var envCfg = cfg || (window.CS.env ? window.CS.env.get() : null);
+    var allowSelftest = !envCfg || !envCfg.features || envCfg.features.selftest !== false;
+    if (location.search.indexOf('selftest') >= 0 && allowSelftest) runSelfTest();
   }
 
   /* ---------------------------------------------------------- 自检模式 */
@@ -1116,9 +1126,14 @@
     DRAW: DRAW
   };
 
+  function start() {
+    var ready = (window.CS && window.CS.env) ? window.CS.env.load() : Promise.resolve(null);
+    ready.then(function (cfg) { boot(cfg); }).catch(function () { boot(null); });
+  }
+
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', boot);
+    document.addEventListener('DOMContentLoaded', start);
   } else {
-    boot();
+    start();
   }
 })();

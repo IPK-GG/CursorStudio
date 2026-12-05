@@ -1,4 +1,6 @@
 ﻿.tmp/
+dist/
+config/env.json
 test/out/
 test/fixtures/
 node_modules/
