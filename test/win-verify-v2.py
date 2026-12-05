@@ -11,6 +11,12 @@ import os
 import re
 import struct
 import sys
+
+try:
+    # GitHub Actions 的 Windows runner 默认用本地代码页，中文输出会炸
+    sys.stdout.reconfigure(encoding='utf-8')
+except Exception:
+    pass
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
