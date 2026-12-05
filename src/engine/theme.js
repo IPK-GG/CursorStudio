@@ -197,6 +197,10 @@
       '  Cursors\\      光标文件（.cur 静态 / .ani 动画）',
       '  scheme.json   槽位对照表，安装脚本靠它工作',
       '  install.inf   右键「安装」用（把方案注册进「指针」下拉框）',
+      '  masters\\      1024px 母版（已套用当前样式，方便二次修改）',
+      '  总览.png      17 个状态与热点位置一览（红叉＝热点）',
+      '  manifest.json 规格与热点表',
+      '  状态映射表.csv 可直接用 Excel 打开',
       '',
       '安装（任选一种）：',
       '  A. 双击「安装.cmd」，或在 PowerShell 里运行 install.ps1',
@@ -280,6 +284,8 @@
         name: '使用说明.txt',
         data: utf8Bom(readmeText(schemeName, Object.keys(slotMap).length, S.SLOTS.length))
       });
+      // 调用方可追加配套文件（总览图 / 1024 母版 / manifest / 状态映射表）
+      (o.extraFiles || []).forEach(function (f) { files.push(f); });
       return { bytes: F.buildZip(files), files: files };
     });
   }

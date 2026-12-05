@@ -47,5 +47,41 @@
     return ESSENTIAL.slice();
   }
 
-  return { SLOTS: SLOTS, ORDER: ORDER, ESSENTIAL: ESSENTIAL, byId: byId, defaultMapping: defaultMapping };
+  /**
+   * 文件名 → 槽位。批量导入时按这个自动归位，省掉一个个点。
+   * 顺序很关键：更具体的词要排在前面（handwriting 不能被 hand 抢走）。
+   */
+  var MATCHERS = [
+    { re: /handwriting|nwpen|pen|手写|笔/i, id: 'NWPen' },
+    { re: /unavailable|forbidden|\bno\b|不可用|禁止/i, id: 'No' },
+    { re: /working_in_background|appstarting|background|后台/i, id: 'AppStarting' },
+    { re: /alternate|uparrow|up_arrow|候选/i, id: 'UpArrow' },
+    { re: /diagonal.*nwse|nwse|左上右下|对角.*↖/i, id: 'SizeNWSE' },
+    { re: /diagonal.*nesw|nesw|右上左下|对角.*↗/i, id: 'SizeNESW' },
+    { re: /vertical|size_?ns|垂直/i, id: 'SizeNS' },
+    { re: /horizontal|size_?we|水平/i, id: 'SizeWE' },
+    { re: /precision|crosshair|cross|精确|准星/i, id: 'Crosshair' },
+    { re: /text|ibeam|beam|文本/i, id: 'IBeam' },
+    { re: /link|hand|链接|手型|手指/i, id: 'Hand' },
+    { re: /location|pin|位置|定位/i, id: 'Pin' },
+    { re: /person|人员|人物/i, id: 'Person' },
+    { re: /busy|wait|loading|忙碌|转圈|等待/i, id: 'Wait' },
+    { re: /move|sizeall|size_all|移动/i, id: 'SizeAll' },
+    { re: /help|question|帮助/i, id: 'Help' },
+    { re: /normal|arrow|默认|正常|select/i, id: 'Arrow' }
+  ];
+
+  /** 猜这个文件名对应哪个槽位；猜不到返回 null */
+  function guessSlotFromName(name) {
+    var base = String(name || '').replace(/\.[a-z0-9]+$/i, '');
+    for (var i = 0; i < MATCHERS.length; i++) {
+      if (MATCHERS[i].re.test(base)) return MATCHERS[i].id;
+    }
+    return null;
+  }
+
+  return {
+    SLOTS: SLOTS, ORDER: ORDER, ESSENTIAL: ESSENTIAL,
+    byId: byId, defaultMapping: defaultMapping, guessSlotFromName: guessSlotFromName
+  };
 });

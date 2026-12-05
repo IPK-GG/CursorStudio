@@ -117,8 +117,15 @@
     });
     if (!files.length) { D.toast('这里只收图片文件'); return Promise.resolve(); }
 
+    // 文件名里带角色名（如 link_select.png / 忙碌.png）就自动归到对应槽位
+    var guessed = files.map(function (f) { return S.guessSlotFromName(f.name); });
+    var batchHasMapping = guessed.some(Boolean);
+    if (batchHasMapping) {
+      pushMessage('agent', '识别到 ' + guessed.filter(Boolean).length + ' 个文件名能对上槽位，会按名字自动归位。');
+    }
+
     var chain = Promise.resolve();
-    files.forEach(function (file) {
+    files.forEach(function (file, fileIndex) {
       chain = chain.then(function () {
         return decodeFile(file, SET.prefs.limit).then(function (pixmap) {
           var issues = window.CS.analyze.checkLimits(pixmap.w, pixmap.h);
@@ -140,7 +147,11 @@
           };
           state.assets.push(asset);
           renderAssets();
-          return runPipeline(asset).then(function () { return asset; });
+          // 文件名能对上槽位 → 只绑那一个；本批有映射时，没对上的先只进素材库，别覆盖别人
+          var opts = guessed[fileIndex]
+            ? { slotId: guessed[fileIndex] }
+            : (batchHasMapping ? { noBind: true } : {});
+          return runPipeline(asset, opts).then(function () { return asset; });
         }).catch(function (err) {
           pushMessage('agent', '「' + file.name + '」读不出来：' + (err && err.message || err));
         });
@@ -233,9 +244,13 @@
       // 默认铺满全部 17 个槽位：导出的主题才是"整套"
       var mode = SET.prefs.autobindMode || 'all';
       var targets = o.slotId ? [o.slotId]
-        : (mode === 'all' ? S.ORDER.slice()
-          : mode === 'essential' ? S.ESSENTIAL.slice()
-          : [state.selected]);
+        : o.noBind ? []
+          : (mode === 'all' ? S.ORDER.slice()
+            : mode === 'essential' ? S.ESSENTIAL.slice()
+              : [state.selected]);
+      if (!targets.length) {
+        pushMessage('agent', '「' + asset.name + '」已放进素材库，但文件名没对上槽位；点右侧槽位再点它即可绑定。');
+      }
       targets.forEach(function (id) {
         var slot = state.slots[id];
         slot.assetId = asset.id;
@@ -246,7 +261,7 @@
         slot.hotspotManual = false;
         applyMaster(slot);
       });
-      if (targets.indexOf(state.selected) < 0) state.selected = targets[0];
+      if (targets.length && targets.indexOf(state.selected) < 0) state.selected = targets[0];
 
       renderSlots();
       renderPreview();
@@ -1075,6 +1090,126 @@
     setStatus('已铺满 17 个槽位，现在可以导出整套主题了');
     D.toast('已把当前样式铺满全部 17 个槽位');
   }
+  /* --------------------------------------------------- 导出配套文件 */
+
+  /** 17 状态总览图（浅色底、红叉标热点），对应参考仓库的 总览.png */
+  function buildOverviewCanvas(ids) {
+    var COLS = 6, PAD = 24, CELL_W = 240, CELL_H = 250, SIZE = 190;
+    var rows = Math.ceil(ids.length / COLS);
+    var W = PAD * 2 + COLS * CELL_W;
+    var H = PAD + 46 + rows * CELL_H;
+    var canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    var ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#f6f4ef';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#1c1b19';
+    ctx.font = '600 20px "Microsoft YaHei", "PingFang SC", sans-serif';
+    ctx.fillText(state.themeName + ' · 17 个指针状态总览（红叉 = 热点）', PAD, 36);
+
+    ids.forEach(function (id, i) {
+      var slot = state.slots[id];
+      var view = frameView(slot, 0);
+      if (!view) return;
+      var x = PAD + (i % COLS) * CELL_W;
+      var y = PAD + 46 + Math.floor(i / COLS) * CELL_H;
+      var left = x + Math.round((CELL_W - SIZE) / 2);
+
+      for (var yy = 0; yy < SIZE; yy += 19) {
+        for (var xx = 0; xx < SIZE; xx += 19) {
+          var on = ((xx / 19 | 0) + (yy / 19 | 0)) % 2 === 0;
+          ctx.fillStyle = on ? '#efece4' : '#faf8f3';
+          ctx.fillRect(left + xx, y + yy, 19, 19);
+        }
+      }
+      ctx.strokeStyle = '#e4dfd4';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(left + 0.5, y + 0.5, SIZE, SIZE);
+
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(DRAW.toCanvas(P.resize(view.pixmap, SIZE, SIZE)), left, y);
+
+      var hx = left + view.hotspot.u * SIZE;
+      var hy = y + view.hotspot.v * SIZE;
+      ctx.strokeStyle = '#ff3d3d';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(hx - 9, hy); ctx.lineTo(hx + 9, hy);
+      ctx.moveTo(hx, hy - 9); ctx.lineTo(hx, hy + 9);
+      ctx.stroke();
+
+      ctx.fillStyle = '#3c3a35';
+      ctx.font = '600 15px "Microsoft YaHei", sans-serif';
+      ctx.fillText(S.byId(id).label, left, y + SIZE + 26);
+      ctx.fillStyle = '#8b93a7';
+      ctx.font = '12px ui-monospace, Consolas, monospace';
+      ctx.fillText(id + (slot.frames.length > 1 ? '  ·  ' + slot.frames.length + ' 帧' : ''), left, y + SIZE + 44);
+    });
+    return canvas;
+  }
+
+  /** 生成 总览.png / masters/*.png / manifest.json / 状态映射表.csv */
+  function buildThemeExtras(ids) {
+    var extras = [];
+    var manifest = {
+      name: state.themeName,
+      version: '2.2.0',
+      generatedAt: new Date().toISOString(),
+      slotCount: ids.length,
+      sizes: { static: TH.SIZES_STATIC, animated: TH.SIZES_ANIM },
+      slots: {}
+    };
+    var csv = ['槽位,中文名,文件,类型,热点U,热点V,母版1024像素X,母版1024像素Y'];
+
+    ids.forEach(function (id) {
+      var slot = state.slots[id];
+      var view = frameView(slot, 0);
+      if (!view) return;
+      var animated = slot.frames.length > 1;
+      var file = id + (animated ? '.ani' : '.cur');
+      manifest.slots[id] = {
+        label: S.byId(id).label,
+        file: file,
+        kind: animated ? 'animated' : 'static',
+        hotspot: { u: Number(view.hotspot.u.toFixed(4)), v: Number(view.hotspot.v.toFixed(4)) }
+      };
+      csv.push([
+        id, S.byId(id).label, file, animated ? '动画' : '静态',
+        view.hotspot.u.toFixed(4), view.hotspot.v.toFixed(4),
+        Math.round(view.hotspot.x * 2), Math.round(view.hotspot.y * 2)
+      ].join(','));
+    });
+
+    var chain = Promise.resolve();
+    ids.forEach(function (id) {
+      chain = chain.then(function () {
+        var slot = state.slots[id];
+        var asset = assetById(slot.frames[0]);
+        if (!asset || !asset.subject) return null;
+        var big = ST.render(asset.subject, slot.style, { master: 1024 }).pixmap;
+        return DRAW.encodePng(big).then(function (png) {
+          extras.push({ name: 'masters/' + id + '.png', data: png });
+        });
+      });
+    });
+
+    return chain.then(function () {
+      extras.push({ name: 'manifest.json', data: new TextEncoder().encode(JSON.stringify(manifest, null, 2)) });
+      extras.push({ name: '状态映射表.csv', data: new TextEncoder().encode('\ufeff' + csv.join('\r\n')) });
+      var overview = buildOverviewCanvas(ids);
+      return new Promise(function (resolve) {
+        overview.toBlob(function (blob) {
+          if (!blob) { resolve(extras); return; }
+          blob.arrayBuffer().then(function (buf) {
+            extras.push({ name: '总览.png', data: new Uint8Array(buf) });
+            resolve(extras);
+          });
+        }, 'image/png');
+      });
+    });
+  }
   function exportTheme() {
     var ids = S.ORDER.filter(function (id) { return state.slots[id].frames.length; });
     if (!ids.length) { setStatus('还没有绑定任何槽位', true); D.toast('先放一张图'); return Promise.resolve(); }
@@ -1092,7 +1227,10 @@
 
     if (!items.length) { setStatus('槽位里没有可用素材', true); return Promise.resolve(); }
 
-    return TH.buildThemeZip(state.themeName, items, { encodePng: DRAW.encodePng }).then(function (res) {
+    setStatus('正在生成总览图与母版…');
+    return buildThemeExtras(items.map(function (it) { return it.id; })).then(function (extras) {
+      return TH.buildThemeZip(state.themeName, items, { encodePng: DRAW.encodePng, extraFiles: extras });
+    }).then(function (res) {
       var safe = String(state.themeName || '我的光标').replace(/[\\/:*?"<>|]/g, '_');
       D.downloadBytes(res.bytes, safe + '.zip', 'application/zip');
       setStatus('已下载主题包：' + ids.length + ' 个光标 / ' + D.formatBytes(res.bytes.length) +
@@ -1250,7 +1388,7 @@
 
   /* ---------------------------------------------------------- 自检模式 */
 
-  function synthImageFile(size) {
+  function synthImageFile(size, name) {
     var c = document.createElement('canvas');
     c.width = c.height = size;
     var ctx = c.getContext('2d');
@@ -1270,7 +1408,7 @@
     ctx.fill();
     return new Promise(function (resolve) {
       c.toBlob(function (blob) {
-        resolve(new File([blob], 'selftest-arrow.png', { type: 'image/png' }));
+        resolve(new File([blob], name || 'selftest-sample.png', { type: 'image/png' }));
       }, 'image/png');
     });
   }
@@ -1417,10 +1555,33 @@
           });
           ok('每个槽位的热点都在合法范围', badHotspot.length === 0, badHotspot.join(','));
 
-          var fails = log.filter(function (l) { return l.indexOf('FAIL') === 0; }).length;
-          log.push('----');
-          log.push(fails ? '共 ' + fails + ' 项失败' : '全部通过');
-          pre.textContent = log.join('\n');
+          // 导出配套产物：1024 母版 / 总览 / manifest / 映射表
+          return buildThemeExtras(S.ORDER.slice()).then(function (extras) {
+            var names = extras.map(function (e) { return e.name; });
+            var masterCount = names.filter(function (n) { return n.indexOf('masters/') === 0; }).length;
+            ok('导出含 17 张 1024 母版', masterCount === 17, 'masters=' + masterCount);
+            ok('导出含总览 / manifest / 映射表',
+              names.indexOf('总览.png') >= 0 && names.indexOf('manifest.json') >= 0 &&
+              names.indexOf('状态映射表.csv') >= 0, names.filter(function (n) { return n.indexOf('masters/') !== 0; }).join(','));
+
+            // 文件名映射：link_select.png 只该绑到「链接选择」，不能覆盖别的槽位
+            var arrowBefore = state.slots.Arrow.frames[0];
+            return synthImageFile(200, 'link_select.png').then(function (f3) {
+              return addFiles([f3]);
+            }).then(function () {
+              var hand = state.slots.Hand;
+              var handAsset = hand.frames.length ? assetById(hand.frames[0]) : null;
+              ok('文件名自动归位到「链接选择」', !!handAsset && handAsset.name === 'link_select.png',
+                'hand=' + (handAsset ? handAsset.name : '(空)'));
+              ok('自动归位不覆盖其他槽位', state.slots.Arrow.frames[0] === arrowBefore,
+                'arrow frames[0]=' + state.slots.Arrow.frames[0]);
+
+              var fails = log.filter(function (l) { return l.indexOf('FAIL') === 0; }).length;
+              log.push('----');
+              log.push(fails ? '共 ' + fails + ' 项失败' : '全部通过');
+              pre.textContent = log.join('\n');
+            });
+          });
         });
       });
     }).catch(function (e) {

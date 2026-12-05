@@ -113,13 +113,33 @@ key 只存在这台浏览器的 `localStorage`。
 
 ---
 
+## 批量做一套（每个光标一张图）
+
+默认一张图铺满 17 个槽位；要做成参考仓库那种「每个状态都不一样」，按下面的命名批量导入即可，
+文件名里带角色名就会**自动归位**，互不覆盖：
+
+| 文件名包含 | 归到 | | 文件名包含 | 归到 |
+| --- | --- | --- | --- | --- |
+| `normal` / `arrow` / `正常` | Arrow | | `precision` / `cross` / `精确` | Crosshair |
+| `help` / `帮助` | Help | | `text` / `ibeam` / `文本` | IBeam |
+| `background` / `后台` | AppStarting | | `link` / `hand` / `链接` | Hand |
+| `busy` / `wait` / `忙碌` | Wait | | `move` / `移动` | SizeAll |
+| `vertical` / `垂直` | SizeNS | | `horizontal` / `水平` | SizeWE |
+| `nwse` / `diagonal…nwse` | SizeNWSE | | `nesw` / `diagonal…nesw` | SizeNESW |
+| `handwriting` / `pen` / `手写` | NWPen | | `alternate` / `候选` | UpArrow |
+| `unavailable` / `no` / `不可用` | No | | `location` / `pin` / `位置` | Pin |
+| `person` / `人员` | Person | | | |
+
+用法：一次把 17 张图拖进来 → 每张按名字进对应槽位 → 调好风格 → 导出。
+名字对不上的图只会进素材库，不会覆盖已有绑定。
+
 ## 导出的东西
 
 | 文件 | 内容 |
 | --- | --- |
 | `*.cur` | 静态光标，32 / 48 / 64 / 96 / 128 / 192 / 256 七档；≤64 用 DIB，≥128 用 PNG 压缩条目 |
 | `*.ani` | 动画光标，RIFF/ACON，32–128 五档，≥96 用 PNG；可调帧率 |
-| `主题.zip` | `Cursors/` + `scheme.json` + `install.ps1` + **`install.inf`** + `安装.cmd` / `卸载.cmd` + `使用说明.txt` |
+| `主题.zip` | `Cursors/` + `scheme.json` + `install.ps1` + **`install.inf`** + `安装.cmd` / `卸载.cmd` + `使用说明.txt` + **`总览.png`**（17 状态 + 热点红叉）+ **`masters/`**（1024px 母版）+ **`manifest.json`** + **`状态映射表.csv`** |
 
 两种安装方式：
 
