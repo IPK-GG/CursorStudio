@@ -22,16 +22,16 @@
       label: '扁平',
       fill: 0.82,
       outline: { on: true, width: 3, color: [255, 255, 255] },
-      shadow: { on: true, dx: 0, dy: 2, blur: 3, alpha: 0.28 },
+      shadow: { on: true, dx: 0, dy: 1, blur: 2, alpha: 0.24 },
       plate: { on: false, radius: 0.22, color: [255, 255, 255], alpha: 1 },
       mono: { on: false, color: [0, 0, 0] },
       pixel: 0
     },
     photo: {
       label: '照片',
-      fill: 0.9,
+      fill: 0.86,
       outline: { on: false, width: 2, color: [255, 255, 255] },
-      shadow: { on: true, dx: 0, dy: 3, blur: 5, alpha: 0.35 },
+      shadow: { on: true, dx: 0, dy: 2, blur: 2, alpha: 0.3 },
       plate: { on: false, radius: 0.22, color: [255, 255, 255], alpha: 1 },
       mono: { on: false, color: [0, 0, 0] },
       pixel: 0
@@ -172,14 +172,17 @@
       P.composite(out, shadowLayer, dx + sdx, dy + sdy);
     }
 
-    // 3. 描边：膨胀掩码减去原掩码，得到一圈
+    // 3. 描边：用「硬蒙版」膨胀后减去自身，得到一圈干净的边。
+    //    不能用羽化后的软蒙版：半透明边缘会被描边色糊成一大片白/黑边。
     if (st.outline && st.outline.on && st.outline.width > 0) {
       var wid = Math.max(1, Math.round(st.outline.width * master / 64));
-      var dilated = P.dilate(mask, dw, dh, wid);
+      var hardMask = new Uint8Array(dw * dh);
+      for (var hm = 0; hm < dw * dh; hm++) hardMask[hm] = mask[hm] >= 128 ? 255 : 0;
+      var dilated = P.dilate(hardMask, dw, dh, wid);
       var ring = P.create(dw, dh);
       var c = st.outline.color || [255, 255, 255];
       for (var r = 0; r < dw * dh; r++) {
-        var edge = Math.max(0, dilated[r] - mask[r]);
+        var edge = Math.max(0, dilated[r] - hardMask[r]);
         if (!edge) continue;
         var ro = r * 4;
         ring.data[ro] = c[0]; ring.data[ro + 1] = c[1]; ring.data[ro + 2] = c[2];

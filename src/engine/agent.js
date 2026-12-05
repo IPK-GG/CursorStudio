@@ -66,14 +66,20 @@
     var colors = uniqueColors(subjectPix);
     var sat = saturation(subjectPix);
     var luma = meanLuma(subjectPix, subjectMask);
+    var flatIcon = analysis.background.kind !== 'complex';
     var preset;
 
-    if (colors <= 12 && analysis.background.kind !== 'complex') {
+    if (flatIcon && colors <= 12 && sat < 0.2) {
+      // 真正该走线稿的是「颜色少且几乎没饱和度」的图：黑白线稿、纯符号
       preset = 'line';
-      reasons.push('主体只有 ' + colors + ' 种颜色，像线稿/图标，用「线稿」预设加底板更清楚');
-    } else if (colors <= 28 && analysis.background.kind !== 'complex') {
+      reasons.push('主体只有 ' + colors + ' 种颜色且接近单色，像线稿，用「线稿」预设加底板更清楚');
+    } else if (flatIcon && colors <= 18) {
+      // 彩色贴纸/图标：颜色少但鲜，千万别单色化，保留本身颜色
+      preset = 'flat';
+      reasons.push('色块少（' + colors + ' 种）但颜色鲜明，用「扁平」预设加描边最稳');
+    } else if (flatIcon && colors <= 30) {
       preset = 'pixel';
-      reasons.push('色块少（' + colors + ' 种）、边缘硬，适合「像素」风');
+      reasons.push('色块较少（' + colors + ' 种）、边缘硬，适合「像素」风');
     } else if (analysis.background.kind === 'complex' || analysis.colorfulness > 0.5 || analysis.quality.sharpness > 0.5) {
       preset = 'photo';
       reasons.push('背景复杂/细节多，保留原图质感更自然，用「照片」预设');

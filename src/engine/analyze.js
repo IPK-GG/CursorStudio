@@ -105,6 +105,27 @@
     return total ? hit / total : 0;
   }
 
+  /** 沿边缘走一圈，取相邻像素的平均色差。平滑渐变很小，噪声/照片底很大。 */
+  function borderLocalDiff(p, ring) {
+    var r = ring || 2;
+    var pts = [];
+    for (var x = 0; x < p.w; x++) pts.push([x, r]);
+    for (var y = r; y < p.h - r; y++) pts.push([p.w - 1 - r, y]);
+    for (var x2 = p.w - 1; x2 >= 0; x2--) pts.push([x2, p.h - 1 - r]);
+    for (var y2 = p.h - 1 - r; y2 >= r; y2--) pts.push([r, y2]);
+    if (pts.length < 4) return 0;
+    var sum = 0, n = 0;
+    for (var i = 0; i < pts.length; i++) {
+      var a = (pts[i][1] * p.w + pts[i][0]) * 4;
+      var b = (pts[(i + 1) % pts.length][1] * p.w + pts[(i + 1) % pts.length][0]) * 4;
+      if (p.data[a + 3] < 8 || p.data[b + 3] < 8) continue;
+      var dr = p.data[a] - p.data[b], dg = p.data[a + 1] - p.data[b + 1], db = p.data[a + 2] - p.data[b + 2];
+      sum += Math.sqrt((dr * dr + dg * dg + db * db) / 3);
+      n++;
+    }
+    return n ? sum / n : 0;
+  }
+
   function classifyBackground(p) {
     var total = p.w * p.h;
     var transparent = 0;
@@ -112,17 +133,20 @@
     var alphaRatio = transparent / total;
 
     if (alphaRatio > 0.04) {
-      return { kind: 'transparent', color: null, spread: 0, alphaRatio: alphaRatio, uniform: 0 };
+      return { kind: 'transparent', color: null, spread: 0, localDiff: 0, alphaRatio: alphaRatio, uniform: 0 };
     }
 
     var offsets = borderPixels(p, 2);
     var mean = meanColor(p, offsets);
     var spread = borderSpread(p, offsets, mean);
     var uniform = mean ? uniformRatio(p, mean, 18) : 0;
+    var localDiff = borderLocalDiff(p, 2);
 
     var kind;
     if (!mean) kind = 'transparent';
     else if (spread < 10 && uniform > 0.45) kind = 'solid';
+    // 平滑过渡：整体色差大，但沿边缘相邻像素几乎不跳变
+    else if (localDiff < 6.5 && spread >= 10) kind = 'gradient';
     else if (spread < 26 && uniform > 0.3) kind = 'gradient';
     else kind = 'complex';
 
@@ -130,6 +154,7 @@
       kind: kind,
       color: mean ? mean.map(function (v) { return Math.round(v); }) : null,
       spread: spread,
+      localDiff: localDiff,
       alphaRatio: alphaRatio,
       uniform: uniform
     };

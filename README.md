@@ -167,13 +167,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File test\run-all.ps1 -Browser
 | 步骤 | 脚本 | 验什么 |
 | --- | --- | --- |
 | 静态检查 | `test/static-check.js` | HTML 引用的 15 个脚本都存在且顺序正确；UI 里 59 个 `$('#id')` 都能在 HTML 找到；顺带生成真的 `install.ps1` / `install.inf` |
-| 引擎单测 | `test/engine.test.js` | **39 项**：预乘缩放不发黑、四类背景分类、图片限制、显著性框、抠图（纯色/复杂/透明/空洞填充）、描边阴影单色像素化、热点、`.cur`/`.ani`/zip 结构 |
+| 引擎单测 | `test/engine.test.js` | **46 项**：预乘缩放不发黑、四类背景分类（含平滑渐变）、图片限制、显著性框、抠图（纯色/复杂/透明/空洞填充）、描边阴影单色像素化、热点、`.cur`/`.ani`/zip 结构、云端 JSON 解析与越界夹取 |
 | 编码器回归 | `test/node-test.js` | v1 的 7 档 DIB、混合 PNG、8 帧 `.ani`、含中文名 zip |
 | 端到端导出 | `test/e2e-export.js` | 用**引擎**（不是手写字节）生成真实 `.cur` / `.ani` / 主题 zip 并解包 |
 | 真机 API | `test/win-verify-v2.py` | `LoadCursorFromFileW` 载入引擎产物、`GetIconInfo` 热点与目录项逐字节对齐、`LoadImageW` 48–256 各档真的拿到该尺寸、`.ani` 能载入、zip CRC + `install.inf` 方案串 17 段 |
 | 编码器真机 | `test/win-verify.py` | v1 编码器的同类验证（回归） |
 | 安装脚本 | `test/installer-test.ps1` | 内存桩顶掉注册表写入和 `SPI_SETCURSORS`，真实执行生成的 `install.ps1`：部分安装 3 槽位、全绑定 17 槽位方案串、`Scheme Source=2`、默认值=方案名 |
-| 浏览器端到端 | `test/browser.ps1` + `test/cdp-selftest.js` | 无头 Chrome 打开 `?selftest=1`：合成图 → 导入 → 六步流水线 → 绑定 4 槽位 → 母版 512 → 热点范围 → 导出 `.cur` → 主题 zip 三件套 → **4 条中文改稿**；同时收集页面 JS 异常 |
+| 浏览器端到端 | `test/browser.ps1` + `test/cdp-selftest.js` | 无头 Chrome 打开 `?selftest=1`：合成图 → 导入 → 六步流水线 → 绑定 4 槽位 → 母版 512 → 热点范围 → 导出 `.cur` → 主题 zip 三件套 → **4 条中文改稿**（共 17 项）；同时收集页面 JS 异常，并给工作台/设置/说明三个视图各截一张图 |
+| 真实感图片演示 | `test/make-fixtures.py` + `test/demo-fixtures.js` | 造 4 张图（渐变底笑脸 / 噪点底星标 / 透明底红心 / 类照片木桌咖啡杯），用 CDP 塞进页面逐张跑，记录 agent 判定的背景类型与预设，截图存 `test/out/demo-*.png` |
 
 `index.html?selftest=1` 会跑上面那套页面自检，结果写进页面底部黑底的 `<pre>`，
 标题变成 `SELFTEST-PASS` / `SELFTEST-FAIL`，方便无头验收。
@@ -183,7 +184,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File test\run-all.ps1 -Browser
 ## 已知边界
 
 - **没有真·大模型也能用**：复杂背景（影棚照、杂乱场景）抠图会保守，建议开「云端增强」或在右侧微调容差
+- 云端链路在这台机器上**没有真实调用过**（没有 key，且按约定不乱花钱）：代码路径、JSON 解析、越界夹取、失败降级都有单测；真实联调需要你自己填一次 key 点一下「测试连接」
 - `.ani` 帧数上限 30；尺寸到 128，再大容易整包被 Windows 拒绝载入
+- `install.inf` 这条安装路径没有在本机真装过（会改你的光标方案）；`install.ps1` 那条用内存桩实测过全部注册表逻辑
 - 部分安装时不会注册"方案"，只直接应用已绑定的槽位；未绑定的保持系统默认
 - 素材只在内存里，刷新即失；不写磁盘，也不上传
 - 这台机器没有 npm 源，所以刻意做成零依赖；要换框架得先能联网装包

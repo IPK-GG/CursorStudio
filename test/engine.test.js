@@ -102,6 +102,23 @@ function px(p, x, y) {
   const a3 = A.analyze(tiny);
   check('限制：16×16 报 too-small 错误', a3.ok === false &&
     a3.issues.some(i => i.code === 'too-small'));
+
+  // 平滑渐变底：整体色差大，但沿边缘相邻像素几乎不跳变 → 应该判成 gradient 而不是 complex
+  const grad = canvas(64, 64, [0, 0, 0]);
+  for (let y = 0; y < 64; y++) {
+    for (let x = 0; x < 64; x++) {
+      const o = (y * 64 + x) * 4;
+      const t = y / 63;
+      grad.data[o] = Math.round(90 + 100 * t);
+      grad.data[o + 1] = Math.round(160 + 50 * t);
+      grad.data[o + 2] = Math.round(230 - 40 * t);
+      grad.data[o + 3] = 255;
+    }
+  }
+  circle(grad, 32, 32, 14, [255, 255, 255]);
+  const a4 = A.analyze(grad);
+  check('分类：平滑渐变 → gradient', a4.background.kind === 'gradient',
+    'kind=' + a4.background.kind + ' localDiff=' + a4.background.localDiff.toFixed(1));
 })();
 
 /* ------------------------------------------------------------ 3. 显著性 */
@@ -217,6 +234,29 @@ function px(p, x, y) {
   check('热点：中心策略返回 0.5', Math.abs(center.u - 0.5) < 0.01 && Math.abs(center.v - 0.5) < 0.01);
   const scaled = HS.scaleHotspot({ x: 256, y: 128 }, 512, 32);
   check('热点：换算到 32px 正确', scaled.x === 16 && scaled.y === 8, scaled.x + ',' + scaled.y);
+})();
+
+/* ---------------------------------------------- 6.5 云端返回的解析 */
+
+(() => {
+  const AI = require('../src/engine/ai.js');
+
+  check('AI: 解析 ```json 包裹',
+    (AI.extractJson('```json\n{"a":1}\n```') || {}).a === 1);
+  check('AI: 解析前后有废话',
+    (AI.extractJson('好的，结果如下：{"a":2} 以上') || {}).a === 2);
+  check('AI: 非 JSON 返回 null', AI.extractJson('完全不是 json') === null);
+
+  const norm = AI.normalize({
+    style: 'pixel', subject: { x: -1, y: 0.5, w: 2, h: 0.4 },
+    hotspot: { u: 2, v: -1 }, palette: ['#fff'], notes: 'x'
+  });
+  check('AI: 归一化把越界值夹回 0..1',
+    norm.subject.x === 0 && norm.subject.w === 1 && norm.hotspot.u === 1 && norm.hotspot.v === 0,
+    JSON.stringify(norm.subject) + ' / ' + JSON.stringify(norm.hotspot));
+  check('AI: 未知风格退回 flat', AI.normalize({ style: '奇怪的风格' }).style === 'flat');
+  check('AI: 默认不启用、不需要 key',
+    AI.DEFAULTS.enabled === false && AI.DEFAULTS.apiKey === '');
 })();
 
 /* --------------------------------------------------- 7. 光标与主题打包 */
