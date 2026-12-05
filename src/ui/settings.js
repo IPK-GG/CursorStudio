@@ -14,6 +14,7 @@
     limit: 1024,
     autobindMode: 'all',
     gatewayUrl: '',
+    aiPerSlot: true,
     animate: true
   };
 

@@ -1275,6 +1275,31 @@
     return out;
   }
 
+  /** AI 出图是白底 JPEG：合成前先抠底，否则会叠出一个大白块 */
+  function matteCharacter(pix) {
+    try {
+      var w = pix.w, h = pix.h, d = pix.data;
+      var sr = 0, sg = 0, sb = 0, n = 0;
+      function add(x, y) {
+        var i = (y * w + x) * 4;
+        if (d[i + 3] < 8) return;
+        sr += d[i]; sg += d[i + 1]; sb += d[i + 2]; n++;
+      }
+      for (var x = 0; x < w; x += 4) { add(x, 0); add(x, h - 1); }
+      for (var y = 0; y < h; y += 4) { add(0, y); add(w - 1, y); }
+      var color = n ? [Math.round(sr / n), Math.round(sg / n), Math.round(sb / n)] : null;
+      var res = CS.segment.buildMask(pix, { kind: 'solid', color: color, tol: 42 });
+      var mask = res.hardMask || res.mask;
+      if (!mask || mask.length !== w * h) return pix;
+      var out = new Uint8ClampedArray(d);
+      for (var j = 0; j < mask.length; j++) {
+        out[j * 4 + 3] = Math.round(out[j * 4 + 3] * (mask[j] / 255));
+      }
+      return { w: w, h: h, data: out };
+    } catch (e) {
+      return pix;
+    }
+  }
   /** 角色姿势 → 槽位（AI 只重画 6 个姿势，17 个槽位复用，省 2/3 成本） */
   var POSE_BY_SLOT = {
     Arrow: 'hold-front', Help: 'hold-front', NWPen: 'hold-front', UpArrow: 'hold-front',
@@ -1294,13 +1319,14 @@
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
 
-    var ch = 360;
-    ctx.drawImage(DRAW.toCanvas(P.resize(charPixmap, ch, ch)), 512 - ch - 14, 512 - ch - 14);
-
-    var gs = 320;
-    var gx = 56;
-    var gy = 64;
+    // 符号在后当背景，角色在前（"站在符号前面"）
+    var gs = 460;
+    var gx = 26;
+    var gy = 6;
     ctx.drawImage(glyphSticker(glyphId, gs), gx, gy);
+
+    var ch = 320;
+    ctx.drawImage(DRAW.toCanvas(P.resize(charPixmap, ch, ch)), Math.round((512 - ch) / 2), 512 - ch - 8);
 
     var img = ctx.getImageData(0, 0, 512, 512);
     var hp = CS.glyphs.hotspot(glyphId);
@@ -1399,6 +1425,46 @@
    * AI 换姿势：6 个姿势各调一次网关，再用 17 个符号分别合成。
    * 6 次而不是 17 次，是成本上最关键的设计。
    */
+  /** 符号的英文名（写进提示词，让模型知道要空出什么地方） */
+  var AI_GLYPH_EN = {
+    arrow: 'big arrow cursor', question: 'question mark', hourglass: 'hourglass',
+    ring: 'circular loading ring', crosshair: 'crosshair', ibeam: 'I-beam text cursor',
+    pen: 'pencil', no: 'prohibition sign', sizens: 'vertical double-headed arrow',
+    sizewe: 'horizontal double-headed arrow', sizenwse: 'diagonal double-headed arrow',
+    sizenesw: 'diagonal double-headed arrow', sizeall: 'four-way move arrows',
+    uparrow: 'upward arrow', hand: 'open hand', pin: 'location pin', person: 'person silhouette'
+  };
+
+  /** 限并发跑任务（默认 3，避免把供应商打限流） */
+  function runLimited(tasks, limit, fn) {
+    return new Promise(function (resolve) {
+      var results = new Array(tasks.length);
+      var next = 0, active = 0, done = 0;
+      if (!tasks.length) { resolve(results); return; }
+      function launch() {
+        while (active < limit && next < tasks.length) {
+          (function (i) {
+            active++;
+            Promise.resolve()
+              .then(function () { return fn(tasks[i], i); })
+              .then(function (r) { results[i] = r; },
+                function (e) { results[i] = { error: e }; })
+              .then(function () {
+                active--; done++;
+                if (done === tasks.length) resolve(results); else launch();
+              });
+          })(next++);
+        }
+      }
+      launch();
+    });
+  }
+
+  /**
+   * AI 换姿势。两种模式：
+   *  - 每槽位单独生成（17 次）：每个光标一个姿势 + 一段"左上留白"的提示词，最贴合
+   *  - 6 个基础姿势复用（6 次）：省钱，同姿势换符号
+   */
   function applyAIPoses() {
     var src = selectedSlot();
     var asset = assetById(src.assetId);
@@ -1409,77 +1475,147 @@
       return;
     }
 
-    var poses = ['hold-front', 'hold-left', 'hold-right', 'hold-top', 'push-forward', 'side-by-side'];
+    var perSlot = !SET.prefs || SET.prefs.aiPerSlot !== false;
     var image = subjectPng(asset);
-    var got = {};
-    var failed = [];
-
-    setStatus('正在让 AI 重画 6 个姿势（会消耗 API 额度）…');
     var btn = D.$('#btn-ai-pose');
+    var label = perSlot ? 'AI 换姿势（17 次调用）' : 'AI 换姿势（6 次调用）';
     if (btn) { btn.disabled = true; btn.textContent = 'AI 重画中…'; }
 
-    var chain = Promise.resolve();
-    poses.forEach(function (pose, idx) {
-      chain = chain.then(function () {
-        setStatus('AI 重画中 ' + (idx + 1) + '/' + poses.length + '：' + pose);
-        return fetch(base + '/api/pose', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ image: image, pose: pose })
-        }).then(function (r) {
-          return r.json().then(function (j) {
-            if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
-            return j;
-          });
-        }).then(function (j) {
-          var first = (j.images || [])[0];
-          if (!first) throw new Error('网关没返回图片');
-          return dataUrlToPixmap(first.dataUrl, 512);
-        }).then(function (pix) {
-          if (pix) got[pose] = pix; else failed.push(pose);
-        }).catch(function (e) {
-          failed.push(pose);
-          pushMessage('agent', '姿势 ' + pose + ' 失败：' + e.message);
-        });
-      });
-    });
+    var only = (typeof window !== 'undefined' && window.__AI_ONLY__ && window.__AI_ONLY__.length) ? window.__AI_ONLY__ : null;
+    var taskIds = only || S.ORDER;
 
-    return chain.then(function () {
-      var fallback = got['hold-front'] || got[poses.filter(function (p) { return got[p]; })[0]];
-      var applied = 0;
-      if (!fallback) {
-        setStatus('AI 一个姿势都没成功：' + (failed.join('、') || '未知原因'), true);
-        if (btn) { btn.disabled = false; btn.textContent = 'AI 换姿势（6 次调用）'; }
-        return;
-      }
-      S.SLOTS.forEach(function (def) {
-        var pose = POSE_BY_SLOT[def.id] || 'hold-front';
-        var pix = got[pose] || fallback;
-        if (!pix) return;
-        var slot = state.slots[def.id];
-        var built = buildTemplateSlotFromCharacter(pix, def.id);
-        slot.assetId = asset.id;
-        slot.frames = [asset.id];
-        slot.style = JSON.parse(JSON.stringify(src.style));
-        slot.preset = src.preset;
-        slot.cache.clear();
-        slot.template = built;
-        slot.hotspotManual = false;
-        slot.fps = src.fps;
-        applyMaster(slot);
-        applied++;
+    var tasks;
+    if (perSlot) {
+      tasks = taskIds.map(function (id) {
+        var glyphId = CS.glyphs.SLOT_GLYPH[id] || 'arrow';
+        return {
+          id: id,
+          pose: POSE_BY_SLOT[id] || 'hold-front',
+          hint: 'Full body, centered, standing upright, hands empty and slightly apart.'
+        };
       });
+    } else {
+      tasks = ['hold-front', 'hold-left', 'hold-right', 'hold-top', 'push-forward', 'side-by-side']
+        .map(function (pose) { return { pose: pose }; });
+    }
+
+    var finished = 0;
+    setStatus('AI 重画中：0/' + tasks.length + '（会消耗 API 额度）…');
+
+    var parallel = Math.max(1, Math.min(4, Number(SET.prefs.aiConcurrency || 1)));
+    return runLimited(tasks, parallel, function (task, idx) {
+      // 离线重放：window.__AI_LOCAL__ = [url...] 时跳过 API，用已生成的图调合成
+      var localUrls = (typeof window !== 'undefined' && window.__AI_LOCAL__) ? window.__AI_LOCAL__ : null;
+      if (localUrls && localUrls.length) {
+        var localUrl = localUrls[idx % localUrls.length];
+        return fetch(localUrl).then(function (r) { return r.blob(); }).then(function (blob) {
+          return new Promise(function (res, rej) {
+            var fr = new FileReader();
+            fr.onload = function () { res(String(fr.result)); };
+            fr.onerror = function () { rej(new Error('读取失败')); };
+            fr.readAsDataURL(blob);
+          });
+        }).then(function (dataUrl) {
+          return dataUrlToPixmap(dataUrl, 512);
+        }).then(function (pix) {
+          return matteCharacter(pix);
+        }).then(function (pix) {
+          finished++;
+          setStatus('离线重放：' + finished + '/' + tasks.length);
+          return pix;
+        });
+      }
+      return fetch(base + '/api/pose', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image: image, pose: task.pose, hint: task.hint })
+      }).then(function (r) {
+        return r.json().then(function (j) {
+          if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+          return j;
+        });
+      }).then(function (j) {
+        var first = (j.images || [])[0];
+        if (!first) throw new Error('网关没返回图片');
+        return dataUrlToPixmap(first.dataUrl, 512).then(function (pix) {
+          if (!pix) throw new Error('图片解码失败');
+          return matteCharacter(pix);
+        });
+      }).then(function (pix) {
+        finished++;
+        setStatus('AI 重画中：' + finished + '/' + tasks.length + (task.id ? '：' + task.id : '：' + task.pose));
+        return pix;
+      });
+    }).then(function (results) {
+      var applied = 0;
+      var failed = [];
+
+      results.forEach(function (r, i) {
+        if (r && r.error && tasks[i] && tasks[i].id) {
+          pushMessage('agent', tasks[i].id + ' 失败：' + String((r.error && r.error.message) || r.error).slice(0, 140));
+        }
+      });
+
+      if (perSlot) {
+        tasks.forEach(function (task, i) {
+          var def = S.byId(task.id);
+          var res = results[i];
+          if (!res || res.error || !res.w || res.w === undefined) {
+            failed.push(def.id);
+            return;
+          }
+          var slot = state.slots[def.id];
+          var built = buildTemplateSlotFromCharacter(res, def.id);
+          slot.assetId = asset.id;
+          slot.frames = [asset.id];
+          slot.style = JSON.parse(JSON.stringify(src.style));
+          slot.preset = src.preset;
+          slot.cache.clear();
+          slot.template = built;
+          slot.hotspotManual = false;
+          slot.fps = src.fps;
+          applyMaster(slot);
+          applied++;
+        });
+      } else {
+        var byPose = {};
+        tasks.forEach(function (t, i) { if (results[i] && !results[i].error) byPose[t.pose] = results[i]; });
+        var fallback = byPose['hold-front'] || byPose[Object.keys(byPose)[0]];
+        if (!fallback) {
+          setStatus('AI 一个姿势都没成功', true);
+          if (btn) { btn.disabled = false; btn.textContent = label; }
+          return;
+        }
+        S.SLOTS.forEach(function (def) {
+          var pose = POSE_BY_SLOT[def.id] || 'hold-front';
+          var pix = byPose[pose] || fallback;
+          if (!pix) return;
+          var slot = state.slots[def.id];
+          var built = buildTemplateSlotFromCharacter(pix, def.id);
+          slot.assetId = asset.id;
+          slot.frames = [asset.id];
+          slot.style = JSON.parse(JSON.stringify(src.style));
+          slot.preset = src.preset;
+          slot.cache.clear();
+          slot.template = built;
+          slot.hotspotManual = false;
+          slot.fps = src.fps;
+          applyMaster(slot);
+          applied++;
+        });
+      }
+
       state.selected = 'Arrow';
       state.frameIndex = 0;
       applyMaster(state.slots.Arrow);
       renderSlots(); renderAssets(); renderPreview(); renderSizes(); renderControls(); renderFacts();
-      setStatus('AI 重画完成：' + applied + ' 个光标（用了 ' + (poses.length - failed.length) + '/6 个姿势）' +
+      setStatus('AI 重画完成：' + applied + '/' + S.ORDER.length + ' 个光标' +
         (failed.length ? '，失败：' + failed.join('、') : '') + ' · 直接导出整套主题');
-      pushMessage('agent', 'AI 换姿势完成，' + applied + ' 个槽位已合成。不满意可以再点一次重抽。');
-      if (btn) { btn.disabled = false; btn.textContent = 'AI 换姿势（6 次调用）'; }
+      pushMessage('agent', 'AI 换姿势完成：' + applied + ' 个槽位。不满意可以再点一次重抽。');
+      if (btn) { btn.disabled = false; btn.textContent = label; }
     }).catch(function (e) {
       setStatus('AI 换姿势失败：' + e.message, true);
-      if (btn) { btn.disabled = false; btn.textContent = 'AI 换姿势（6 次调用）'; }
+      if (btn) { btn.disabled = false; btn.textContent = label; }
     });
   }
   function exportTheme() {
@@ -1600,6 +1736,15 @@
     if (hash === 'workbench') {
       renderPreview();
     }
+  }
+
+  if (typeof window !== 'undefined' && /debug=1/.test(location.search)) {
+    window.__CS_DEBUG__ = {
+      matteCharacter: matteCharacter,
+      glyphSticker: glyphSticker,
+      buildTemplateSlotFromCharacter: buildTemplateSlotFromCharacter,
+      dataUrlToPixmap: dataUrlToPixmap
+    };
   }
 
   /* ------------------------------------------------------------ 启动 */

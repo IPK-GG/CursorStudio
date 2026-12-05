@@ -98,7 +98,7 @@ const POSE_TEXT = {
   'side-by-side': 'The character stands beside and supports a large object with one arm, body turned slightly'
 };
 
-function buildPrompt(pose, style) {
+function buildPrompt(pose, style, hint) {
   const p = POSE_TEXT[pose] || POSE_TEXT['hold-front'];
   const s = style || 'cute chibi sticker, thick white outline, soft drop shadow, flat pastel shading';
   return [
@@ -106,8 +106,8 @@ function buildPrompt(pose, style) {
     'Keep the same character design, colors, hair and outfit. Do not add new characters.',
     p + ', facing the viewer.',
     s + '.',
-    'IMPORTANT: do NOT draw any cursor arrow, mouse pointer, I-beam, hand icon, hourglass or any other symbol.',
-    'Leave the space the character is holding EMPTY (transparent).',
+    'IMPORTANT: do NOT draw any cursor arrow, mouse pointer, I-beam, hand icon, hourglass, sign, board or prop.',
+    'Hands must be EMPTY and visible; no white board, no placard, no object in front of the body.',
     'Transparent background, centered, full body, square composition, 1024x1024.'
   ].join(' ');
 }
@@ -133,7 +133,7 @@ async function callOpenAI(req) {
   const model = MODEL || 'gpt-image-1';
   const form = new FormData();
   form.append('model', model);
-  form.append('prompt', buildPrompt(req.pose, req.style));
+  form.append('prompt', buildPrompt(req.pose, req.style, req.hint));
   form.append('size', '1024x1024');
   form.append('n', '1');
   // 光标最需要透明底：gpt-image-1 支持显式透明，其他家只能靠我们后期抠
@@ -165,7 +165,7 @@ async function callGemini(req) {
   const body = {
     contents: [{
       parts: [
-        { text: buildPrompt(req.pose, req.style) },
+        { text: buildPrompt(req.pose, req.style, req.hint) },
         { inline_data: { mime_type: mimeOf(req.image), data: b64Of(req.image) } }
       ]
     }]
@@ -215,7 +215,7 @@ async function callDashScope(req) {
         role: 'user',
         content: [
           { image: req.image },
-          { text: buildPrompt(req.pose, req.style) }
+          { text: buildPrompt(req.pose, req.style, req.hint) }
         ]
       }]
     },
@@ -241,7 +241,7 @@ async function callVolc(req) {
   const url = (BASE || 'https://ark.cn-beijing.volces.com') + '/api/v3/images/generations';
   const body = {
     model: model,
-    prompt: buildPrompt(req.pose, req.style),
+    prompt: buildPrompt(req.pose, req.style, req.hint),
     image: req.image,
     response_format: 'b64_json',
     size: '1024x1024',
@@ -259,8 +259,42 @@ async function callVolc(req) {
   if (!d) throw new Error('火山方舟返回里没有图片：' + text.slice(0, 200));
   return [{ mime: 'image/png', dataUrl: await imageFromAny(d.b64_json || d.url) }];
 }
+/** 429/5xx 自动退避重试：百炼对图像模型有每分钟请求数限制 */
+function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+async function withRetry(fn, label) {
+  const attempts = Number(process.env.AI_RETRY || 6);
+  let delay = Number(process.env.AI_RETRY_BASE_MS || 20000);
+  for (let i = 0; i <= attempts; i++) {
+    try {
+      return await fn();
+    } catch (e) {
+      const msg = String((e && e.message) || e);
+      const retriable = /HTTP 429|Throttling|RateQuota|HTTP 5\d\d|fetch failed|ECONNRESET|ETIMEDOUT/.test(msg);
+      if (!retriable || i === attempts) throw e;
+      console.log('  ' + (label || 'call') + ' 第 ' + (i + 1) + ' 次失败（' + msg.slice(0, 90) + '），' + Math.round(delay / 1000) + 's 后重试');
+      await sleep(delay);
+      delay = Math.min(Math.round(delay * 1.6), 120000);
+    }
+  }
+}
+
+/** 两次调用之间的最小间隔，降低撞限流的概率 */
+let lastCallAt = 0;
+async function pace() {
+  const gap = Number(process.env.AI_PACE_MS || 0);
+  if (!gap) return;
+  const wait = lastCallAt + gap - Date.now();
+  if (wait > 0) await sleep(wait);
+  lastCallAt = Date.now();
+}
 async function callProvider(req) {
   if (PROVIDER === 'mock') return callMock(req);
+  await pace();
+  return withRetry(function () { return callProviderInner(req); }, req.pose);
+}
+
+async function callProviderInner(req) {
   if (!API_KEY) throw new Error('没有配置 AI_API_KEY');
   if (PROVIDER === 'openai') return callOpenAI(req);
   if (PROVIDER === 'gemini') return callGemini(req);
@@ -351,9 +385,10 @@ const server = http.createServer((req, res) => {
         return;
       }
       const pose = String(body.pose || 'hold-front');
-      state.used++;
+      // 配额在成功后计数（429 不占额度）
       try {
-        const images = await callProvider({ image: body.image, pose, style: body.style });
+        const images = await callProvider({ image: body.image, pose, style: body.style, hint: body.hint });
+        state.used++;
         sendJson(res, 200, {
           ok: true,
           provider: PROVIDER,
