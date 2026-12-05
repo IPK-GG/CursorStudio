@@ -261,6 +261,14 @@ button, input, select { font: inherit; color: inherit; }
   background: #fff;
 }
 
+.assets-hint {
+  margin: 0 14px 14px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.assets-hint b { color: var(--ink-soft); }
+
 .thumbs {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
