@@ -135,6 +135,12 @@ async function callOpenAI(req) {
   form.append('prompt', buildPrompt(req.pose, req.style));
   form.append('size', '1024x1024');
   form.append('n', '1');
+  // 光标最需要透明底：gpt-image-1 支持显式透明，其他家只能靠我们后期抠
+  if (process.env.AI_TRANSPARENT !== '0') {
+    form.append('background', 'transparent');
+    form.append('output_format', 'png');
+  }
+  if (process.env.AI_QUALITY) form.append('quality', process.env.AI_QUALITY);
   const blob = new Blob([Buffer.from(b64Of(req.image), 'base64')], { type: mimeOf(req.image) });
   form.append('image', blob, 'character.png');
 
