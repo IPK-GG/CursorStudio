@@ -8,7 +8,7 @@
 | 环境 | 代号 | 用途 | 地址 | 谁能发 |
 | --- | --- | --- | --- | --- |
 | 开发 | `dev` | 本地写代码、调试、自测 | `node tools/serve.js` → http://127.0.0.1:8080 | 任何人 |
-| 测试 | `test` | CI 与 QA，跑全量自动化；**禁止真实计费的云端调用** | CI 构建产物 / `dist/test` | 合并到 `develop` 自动 |
+| 测试 | `test` | CI 与 QA，跑全量自动化；**禁止真实计费的云端调用** | CI 构建产物 / `dist/test` | 合并到 `develop` 自动跑 CI（不发布） |
 | 预发布 | `staging` | 上线前验收（UAT），贴近线上配置，云端走网关 | GitHub Pages `/staging/` | `release/*` 合入 + 手动触发 |
 | 生产 | `prod` | 对外正式服务 | GitHub Pages 根路径 | 打 `v*` 标签 + 环境审批 |
 
@@ -30,7 +30,7 @@
 
 ```
 main        生产分支，受保护，只接受来自 release/* 或 hotfix/* 的 PR，必须过 CI + 审批
-develop     集成分支，受保护，feature/* 合入这里，自动部署到 test
+develop     集成分支，受保护，feature/* 合入这里，自动跑全量 CI（不部署）
 feature/*   功能分支，从 develop 切出，命名 feat/<简短描述>
 fix/*       普通修复，从 develop 切出
 release/*   发布分支，从 develop 切出，冻结合入 staging 验收
@@ -62,8 +62,9 @@ node tools/build.js --env prod    --out dist/prod    --gateway https://ai.exampl
 node tools/serve.js --dir dist/prod --port 8080
 ```
 
-CI 里对应 `.github/workflows/ci.yml`（每个 PR 跑）与 `.github/workflows/deploy.yml`
-（按分支/标签/手动触发部署到 GitHub Pages 的 `/<env>/` 子路径，根路径指向 prod）。
+CI 里对应 `.github/workflows/ci.yml`（每个 PR 与 develop/main 推送都跑）；
+`.github/workflows/deploy.yml` **只在打 tag 或手动触发时**发布，绝不因为 develop 有新提交就上线。
+发布分两段：`prepare`（挂在目标环境，prod 需审批）→ `deploy`（`github-pages` 环境）→ `verify`（线上冒烟）。
 
 ## 凭据与密钥
 

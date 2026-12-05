@@ -6,6 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const F = require('../src/cur.js');
+const PNG = require('../src/engine/png.js');
 
 const OUT = path.join(__dirname, 'out');
 const PNGDIR = path.join(OUT, 'png');
@@ -45,9 +46,10 @@ function entry(size, hotspotRatioX, hotspotRatioY, usePng) {
   const hx = Math.round(size * hotspotRatioX);
   const hy = Math.round(size * hotspotRatioY);
   if (usePng) {
-    const p = path.join(PNGDIR, `arrow-${size}.png`);
-    if (!fs.existsSync(p)) throw new Error(`缺少 PNG: ${p}（先跑 make_png.py）`);
-    return { w: size, h: size, hx, hy, data: new Uint8Array(fs.readFileSync(p)) };
+    // 直接在本进程里编码 PNG，不依赖 test/out/png（CI 上干净检出也能跑）
+    const rgba = makeArrow(size);
+    const png = PNG.encode({ w: size, h: size, data: rgba });
+    return { w: size, h: size, hx, hy, data: new Uint8Array(png) };
   }
   return { w: size, h: size, hx, hy, data: F.buildDib(makeArrow(size), size, size) };
 }
@@ -86,8 +88,8 @@ const results = [];
     const entries = ANI_SIZES.map(s => {
       const hx = Math.round(s * 0.25), hy = Math.round(s * 0.10);
       if (s >= 96) {
-        const p = path.join(PNGDIR, `arrow-${s}.png`);
-        return { w: s, h: s, hx, hy, data: new Uint8Array(fs.readFileSync(p)) };
+        const png = PNG.encode({ w: s, h: s, data: makeArrow(s, phase) });
+        return { w: s, h: s, hx, hy, data: new Uint8Array(png) };
       }
       return { w: s, h: s, hx, hy, data: F.buildDib(makeArrow(s, phase), s, s) };
     });
