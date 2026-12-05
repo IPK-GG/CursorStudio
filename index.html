@@ -190,6 +190,7 @@
       </div>
       <div class="slots" id="slots"></div>
       <div class="export">
+        <button class="btn" id="btn-ai-pose">AI 换姿势（6 次调用）</button>
         <button class="btn" id="btn-template">用模板合成 17 个（角色 + 符号）</button>
         <button class="btn" id="btn-fill-all">把这个样式铺满全部 17 个槽位</button>
         <button class="btn" id="btn-export-one">只下载当前槽位（单个 .cur）</button>
@@ -258,6 +259,11 @@
         <option value="current">只绑当前选中的槽位</option>
       </select>
       <span class="help">选「全部」时，导入一张图就自动铺满，导出即用。</span>
+    </div>
+    <div class="field">
+      <label for="pref-gateway">AI 网关地址（AI 换姿势用）</label>
+      <input id="pref-gateway" placeholder="http://127.0.0.1:8787">
+      <span class="help">本地用 node server/gateway.js 启动后填那个地址；留空则用当前站点同源。file:// 打开时必须填。</span>
     </div>
     <div class="field">
       <label class="switch"><input type="checkbox" id="pref-animate"><span class="track"></span>多帧时自动播放预览</label>

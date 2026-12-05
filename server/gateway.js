@@ -1,0 +1,282 @@
+#!/usr/bin/env node
+/**
+ * gateway.js —— 零依赖 AI 网关 + 静态站点
+ *
+ * 为什么需要它：
+ *  1. 图像模型的 key 绝不能进浏览器；
+ *  2. 浏览器直连 OpenAI/Gemini 会被 CORS 挡；
+ *  3. 需要配额与审计（每次调用都记一笔，避免刷爆）。
+ *
+ * 用法：
+ *   # 零成本联调（把原图原样吐回来，验证前端与合成管线）
+ *   node server/gateway.js --port 8787 --provider mock
+ *
+ *   # 真调（示例：OpenAI 图像编辑）
+ *   set AI_PROVIDER=openai
+ *   set AI_API_KEY=sk-...
+ *   set AI_MODEL=gpt-image-1
+ *   node server/gateway.js --port 8787
+ *
+ * 接口：
+ *   GET  /health              → {status, provider, model, used, quota}
+ *   POST /api/pose            → {image, pose, style, size} → {images:[{mime,dataUrl}], cost, ms}
+ */
+'use strict';
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { URL } = require('url');
+
+/* ------------------------------------------------------------------ 参数 */
+
+function parseArgs(argv) {
+  const out = { port: 8787, root: path.join(__dirname, '..'), provider: '', quota: 0, host: '127.0.0.1' };
+  for (let i = 2; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--port') out.port = Number(argv[++i]);
+    else if (a === '--root') out.root = path.resolve(argv[++i]);
+    else if (a === '--provider') out.provider = argv[++i];
+    else if (a === '--quota') out.quota = Number(argv[++i]);
+    else if (a === '--host') out.host = argv[++i];
+  }
+  return out;
+}
+
+const args = parseArgs(process.argv);
+const PROVIDER = (args.provider || process.env.AI_PROVIDER || 'mock').toLowerCase();
+const API_KEY = process.env.AI_API_KEY || '';
+const MODEL = process.env.AI_MODEL || '';
+const QUOTA = args.quota || Number(process.env.AI_QUOTA || 60);
+
+const state = { used: 0, startedAt: new Date().toISOString(), lastError: '' };
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.txt': 'text/plain; charset=utf-8',
+  '.md': 'text/markdown; charset=utf-8'
+};
+
+/* ------------------------------------------------------------ 提示词设计 */
+
+const POSE_TEXT = {
+  'hold-left': 'The character reaches out to the LEFT with both hands as if holding a large object in front of it',
+  'hold-right': 'The character reaches out to the RIGHT as if holding a large object beside it',
+  'hold-top': 'The character raises both hands above its head as if lifting or carrying something on top',
+  'hold-front': 'The character stands behind and holds a large object right in front of its chest with both arms',
+  'push-forward': 'The character leans forward and pushes something with both hands, energetic running pose',
+  'side-by-side': 'The character stands beside and supports a large object with one arm, body turned slightly'
+};
+
+function buildPrompt(pose, style) {
+  const p = POSE_TEXT[pose] || POSE_TEXT['hold-front'];
+  const s = style || 'cute chibi sticker, thick white outline, soft drop shadow, flat pastel shading';
+  return [
+    'Turn the character in the reference image into a sticker.',
+    'Keep the same character design, colors, hair and outfit. Do not add new characters.',
+    p + ', facing the viewer.',
+    s + '.',
+    'IMPORTANT: do NOT draw any cursor arrow, mouse pointer, I-beam, hand icon, hourglass or any other symbol.',
+    'Leave the space the character is holding EMPTY (transparent).',
+    'Transparent background, centered, full body, square composition, 1024x1024.'
+  ].join(' ');
+}
+
+/* ------------------------------------------------------------------ 供应商 */
+
+function mimeOf(dataUrl) {
+  const m = /^data:([^;,]+);base64,/.exec(dataUrl || '');
+  return m ? m[1] : 'image/png';
+}
+
+function b64Of(dataUrl) {
+  const i = (dataUrl || '').indexOf('base64,');
+  return i >= 0 ? dataUrl.slice(i + 7) : '';
+}
+
+async function callMock(req) {
+  // 原样返回（可选染色），用于零成本联调
+  return [{ mime: mimeOf(req.image), dataUrl: req.image }];
+}
+
+async function callOpenAI(req) {
+  const model = MODEL || 'gpt-image-1';
+  const form = new FormData();
+  form.append('model', model);
+  form.append('prompt', buildPrompt(req.pose, req.style));
+  form.append('size', '1024x1024');
+  form.append('n', '1');
+  const blob = new Blob([Buffer.from(b64Of(req.image), 'base64')], { type: mimeOf(req.image) });
+  form.append('image', blob, 'character.png');
+
+  const res = await fetch('https://api.openai.com/v1/images/edits', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + API_KEY },
+    body: form
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error('OpenAI HTTP ' + res.status + ': ' + text.slice(0, 300));
+  const json = JSON.parse(text);
+  const item = (json.data || [])[0] || {};
+  if (!item.b64_json) throw new Error('OpenAI 返回里没有 b64_json');
+  return [{ mime: 'image/png', dataUrl: 'data:image/png;base64,' + item.b64_json }];
+}
+
+async function callGemini(req) {
+  const model = MODEL || 'gemini-2.5-flash-image';
+  const url = 'https://generativelanguage.googleapis.com/v1beta/models/' +
+    encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(API_KEY);
+  const body = {
+    contents: [{
+      parts: [
+        { text: buildPrompt(req.pose, req.style) },
+        { inline_data: { mime_type: mimeOf(req.image), data: b64Of(req.image) } }
+      ]
+    }]
+  };
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error('Gemini HTTP ' + res.status + ': ' + text.slice(0, 300));
+  const json = JSON.parse(text);
+  const parts = (((json.candidates || [])[0] || {}).content || {}).parts || [];
+  const out = parts.filter((p) => p.inlineData || p.inline_data).map((p) => {
+    const d = p.inlineData || p.inline_data;
+    return { mime: d.mimeType || d.mime_type || 'image/png', dataUrl: 'data:' + (d.mimeType || d.mime_type || 'image/png') + ';base64,' + d.data };
+  });
+  if (!out.length) throw new Error('Gemini 没返回图片');
+  return out;
+}
+
+async function callProvider(req) {
+  if (PROVIDER === 'mock') return callMock(req);
+  if (!API_KEY) throw new Error('没有配置 AI_API_KEY');
+  if (PROVIDER === 'openai') return callOpenAI(req);
+  if (PROVIDER === 'gemini') return callGemini(req);
+  throw new Error('不支持的供应商：' + PROVIDER);
+}
+
+/* ------------------------------------------------------------------ HTTP */
+
+function sendJson(res, status, obj, extraHeaders) {
+  const body = Buffer.from(JSON.stringify(obj), 'utf8');
+  res.writeHead(status, Object.assign({
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': body.length,
+    'Access-Control-Allow-Origin': '*',
+    'Cache-Control': 'no-store'
+  }, extraHeaders || {}));
+  res.end(body);
+}
+
+function readBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > limit) { reject(new Error('请求体过大（上限 ' + Math.round(limit / 1024 / 1024) + 'MB）')); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')); }
+      catch (e) { reject(new Error('请求体不是合法 JSON')); }
+    });
+    req.on('error', reject);
+  });
+}
+
+function serveStatic(res, root, urlPath) {
+  const clean = decodeURIComponent(urlPath.split('?')[0]);
+  let file = path.join(root, clean === '/' ? 'index.html' : clean);
+  if (!file.startsWith(root)) { res.writeHead(403).end('forbidden'); return; }
+  if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, 'index.html');
+  if (!fs.existsSync(file)) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('404 ' + clean); return; }
+  res.writeHead(200, {
+    'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
+    'Cache-Control': path.extname(file) === '.html' ? 'no-store' : 'public, max-age=60'
+  });
+  fs.createReadStream(file).pipe(res);
+}
+
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url, 'http://' + (req.headers.host || 'localhost'));
+
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type'
+    });
+    res.end();
+    return;
+  }
+
+  if (url.pathname === '/health') {
+    sendJson(res, 200, {
+      status: 'ok',
+      provider: PROVIDER,
+      model: MODEL || (PROVIDER === 'openai' ? 'gpt-image-1' : PROVIDER === 'gemini' ? 'gemini-2.5-flash-image' : 'mock'),
+      hasKey: !!API_KEY,
+      used: state.used,
+      quota: QUOTA,
+      startedAt: state.startedAt,
+      lastError: state.lastError
+    });
+    return;
+  }
+
+  if (url.pathname === '/api/pose' && req.method === 'POST') {
+    if (state.used >= QUOTA) {
+      sendJson(res, 429, { ok: false, error: '已达本次配额上限（' + QUOTA + ' 次），重启网关或调大 --quota' });
+      return;
+    }
+    const started = Date.now();
+    readBody(req, 12 * 1024 * 1024).then(async (body) => {
+      if (!body.image || String(body.image).indexOf('data:image/') !== 0) {
+        sendJson(res, 400, { ok: false, error: '缺少 image（需要 data:image/...;base64,...）' });
+        return;
+      }
+      const pose = String(body.pose || 'hold-front');
+      state.used++;
+      try {
+        const images = await callProvider({ image: body.image, pose, style: body.style });
+        sendJson(res, 200, {
+          ok: true,
+          provider: PROVIDER,
+          pose: pose,
+          images: images,
+          ms: Date.now() - started,
+          used: state.used
+        });
+      } catch (e) {
+        state.lastError = String(e.message || e);
+        sendJson(res, 502, { ok: false, error: state.lastError, ms: Date.now() - started });
+      }
+    }).catch((e) => sendJson(res, 400, { ok: false, error: String(e.message || e) }));
+    return;
+  }
+
+  if (url.pathname.indexOf('/api/') === 0) {
+    sendJson(res, 404, { ok: false, error: '没有这个接口：' + url.pathname });
+    return;
+  }
+
+  serveStatic(res, args.root, req.url);
+});
+
+server.listen(args.port, args.host, () => {
+  console.log('AI 网关：http://' + args.host + ':' + args.port);
+  console.log('  供应商：' + PROVIDER + (PROVIDER === 'mock' ? '（零成本联调，原样返回）' : '  模型：' + (MODEL || '(默认)')));
+  console.log('  key：' + (API_KEY ? '已配置' : '未配置') + '   配额：' + QUOTA + ' 次/进程');
+  console.log('  静态目录：' + args.root);
+});

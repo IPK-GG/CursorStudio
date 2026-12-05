@@ -1,4 +1,4 @@
-﻿# 一键验收 —— 引擎、真机 Windows API、安装脚本（可选浏览器）
+# 一键验收 —— 引擎、真机 Windows API、安装脚本（可选浏览器）
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File test\run-all.ps1
 #   powershell -NoProfile -ExecutionPolicy Bypass -File test\run-all.ps1 -Browser
@@ -46,6 +46,10 @@ Run-Step '主题包可安装性（install.inf / install.ps1 结构）' {
   & $node (Join-Path $root 'test\theme.test.js')
 }
 
+Run-Step 'AI 网关（mock，不联网不花钱）' {
+  & $node (Join-Path $root 'test\gateway.test.js')
+}
+
 Run-Step '编码器原始验收（v1 回归）' {
   & $node (Join-Path $root 'test\node-test.js')
 }
@@ -79,6 +83,9 @@ if ($Browser) {
   }
   Run-Step '环境端到端（test 产物 + prod 拦截自检）' {
     & (Join-Path $root 'test\env-e2e.ps1')
+  }
+  Run-Step 'AI 换姿势端到端（mock 网关，零成本）' {
+    & (Join-Path $root 'test\ai-e2e.ps1')
   }
 } else {
   Write-Host ''

@@ -13,6 +13,7 @@
   var prefs = {
     limit: 1024,
     autobindMode: 'all',
+    gatewayUrl: '',
     animate: true
   };
 
@@ -223,6 +224,7 @@
   window.CS_UI = window.CS_UI || {};
   window.CS_UI.settings = {
     prefs: prefs,
+    gatewayUrl: function () { return prefs.gatewayUrl || ''; },
     wire: wire,
     fillPrefsForm: fillPrefsForm,
     fillAiForm: fillAiForm,

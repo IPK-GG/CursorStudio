@@ -1275,11 +1275,19 @@
     return out;
   }
 
-  /** 单个槽位的合成结果：角色压在右下，符号压在上面 */
-  function buildTemplateSlot(asset, slotId, style) {
-    var glyphId = CS.glyphs.SLOT_GLYPH[slotId] || 'arrow';
-    var charMaster = ST.render(asset.subject, style, { master: 512 }).pixmap;
+  /** 角色姿势 → 槽位（AI 只重画 6 个姿势，17 个槽位复用，省 2/3 成本） */
+  var POSE_BY_SLOT = {
+    Arrow: 'hold-front', Help: 'hold-front', NWPen: 'hold-front', UpArrow: 'hold-front',
+    Wait: 'push-forward', AppStarting: 'push-forward',
+    Crosshair: 'side-by-side', IBeam: 'side-by-side', No: 'side-by-side',
+    SizeAll: 'side-by-side', Person: 'side-by-side',
+    SizeNS: 'hold-top', SizeWE: 'hold-left', SizeNWSE: 'hold-left', SizeNESW: 'hold-left',
+    Hand: 'hold-right', Pin: 'hold-top'
+  };
 
+  /** 用一张 512 的角色位图，合成某个槽位（角色在后、符号在前） */
+  function buildTemplateSlotFromCharacter(charPixmap, slotId) {
+    var glyphId = CS.glyphs.SLOT_GLYPH[slotId] || 'arrow';
     var canvas = document.createElement('canvas');
     canvas.width = canvas.height = 512;
     var ctx = canvas.getContext('2d');
@@ -1287,7 +1295,7 @@
     ctx.imageSmoothingQuality = 'high';
 
     var ch = 360;
-    ctx.drawImage(DRAW.toCanvas(P.resize(charMaster, ch, ch)), 512 - ch - 14, 512 - ch - 14);
+    ctx.drawImage(DRAW.toCanvas(P.resize(charPixmap, ch, ch)), 512 - ch - 14, 512 - ch - 14);
 
     var gs = 320;
     var gx = 56;
@@ -1301,6 +1309,12 @@
       hotspot: { x: Math.round(gx + hp[0] * gs), y: Math.round(gy + hp[1] * gs) },
       uv: [hp[0], hp[1]]
     };
+  }
+
+  /** 单个槽位的合成结果：先把角色按 style 渲染，再叠符号 */
+  function buildTemplateSlot(asset, slotId, style) {
+    var charMaster = ST.render(asset.subject, style, { master: 512 }).pixmap;
+    return buildTemplateSlotFromCharacter(charMaster, slotId);
   }
 
   /** 用当前槽位的角色，一次生成 17 个「角色 + 符号」光标 */
@@ -1330,6 +1344,143 @@
     renderSlots(); renderAssets(); renderPreview(); renderSizes(); renderControls(); renderFacts();
     setStatus('已按模板合成 17 个光标（角色 + 符号），直接导出整套主题即可');
     D.toast('模板合成完成：17 个光标');
+  }
+  /* -------------------------------------------------- AI 换姿势（网关） */
+
+  function gatewayBase() {
+    var env = window.CS.env ? window.CS.env.get() : null;
+    var fromEnv = env && env.ai && env.ai.gatewayUrl ? String(env.ai.gatewayUrl) : '';
+    if (fromEnv) return fromEnv.replace(/\/+$/, '');
+    var custom = SET.gatewayUrl ? SET.gatewayUrl() : '';
+    if (custom) return custom.replace(/\/+$/, '');
+    if (location.protocol === 'http:' || location.protocol === 'https:') return location.origin;
+    return '';
+  }
+
+  /** 把抠好的角色导出成 512 透明 PNG（送给 AI 当参考图） */
+  function subjectPng(asset) {
+    var sub = asset.subject;
+    var c = document.createElement('canvas');
+    c.width = c.height = 512;
+    var ctx = c.getContext('2d');
+    var src = document.createElement('canvas');
+    src.width = sub.pixmap.w;
+    src.height = sub.pixmap.h;
+    var sctx = src.getContext('2d');
+    var imgData = sctx.createImageData(sub.pixmap.w, sub.pixmap.h);
+    var d = new Uint8ClampedArray(sub.pixmap.data);
+    for (var i = 0; i < sub.mask.length; i++) d[i * 4 + 3] = d[i * 4 + 3] * (sub.mask[i] / 255);
+    imgData.data.set(d);
+    sctx.putImageData(imgData, 0, 0);
+    var k = Math.min(512 / sub.pixmap.w, 512 / sub.pixmap.h) * 0.92;
+    var dw = Math.max(1, Math.round(sub.pixmap.w * k));
+    var dh = Math.max(1, Math.round(sub.pixmap.h * k));
+    ctx.drawImage(src, Math.round((512 - dw) / 2), Math.round((512 - dh) / 2), dw, dh);
+    return c.toDataURL('image/png');
+  }
+
+  function dataUrlToPixmap(dataUrl, size) {
+    return new Promise(function (resolve) {
+      var img = new Image();
+      img.onload = function () {
+        var c = document.createElement('canvas');
+        c.width = c.height = size;
+        var ctx = c.getContext('2d');
+        ctx.drawImage(img, 0, 0, size, size);
+        var data = ctx.getImageData(0, 0, size, size);
+        resolve({ w: size, h: size, data: new Uint8ClampedArray(data.data) });
+      };
+      img.onerror = function () { resolve(null); };
+      img.src = dataUrl;
+    });
+  }
+
+  /**
+   * AI 换姿势：6 个姿势各调一次网关，再用 17 个符号分别合成。
+   * 6 次而不是 17 次，是成本上最关键的设计。
+   */
+  function applyAIPoses() {
+    var src = selectedSlot();
+    var asset = assetById(src.assetId);
+    if (!asset || !asset.subject) { D.toast('先在当前槽位放一张角色图'); return; }
+    var base = gatewayBase();
+    if (!base) {
+      D.toast('没找到 AI 网关：本地请用 node server/gateway.js 启动后访问它给的地址');
+      return;
+    }
+
+    var poses = ['hold-front', 'hold-left', 'hold-right', 'hold-top', 'push-forward', 'side-by-side'];
+    var image = subjectPng(asset);
+    var got = {};
+    var failed = [];
+
+    setStatus('正在让 AI 重画 6 个姿势（会消耗 API 额度）…');
+    var btn = D.$('#btn-ai-pose');
+    if (btn) { btn.disabled = true; btn.textContent = 'AI 重画中…'; }
+
+    var chain = Promise.resolve();
+    poses.forEach(function (pose, idx) {
+      chain = chain.then(function () {
+        setStatus('AI 重画中 ' + (idx + 1) + '/' + poses.length + '：' + pose);
+        return fetch(base + '/api/pose', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ image: image, pose: pose })
+        }).then(function (r) {
+          return r.json().then(function (j) {
+            if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+            return j;
+          });
+        }).then(function (j) {
+          var first = (j.images || [])[0];
+          if (!first) throw new Error('网关没返回图片');
+          return dataUrlToPixmap(first.dataUrl, 512);
+        }).then(function (pix) {
+          if (pix) got[pose] = pix; else failed.push(pose);
+        }).catch(function (e) {
+          failed.push(pose);
+          pushMessage('agent', '姿势 ' + pose + ' 失败：' + e.message);
+        });
+      });
+    });
+
+    return chain.then(function () {
+      var fallback = got['hold-front'] || got[poses.filter(function (p) { return got[p]; })[0]];
+      var applied = 0;
+      if (!fallback) {
+        setStatus('AI 一个姿势都没成功：' + (failed.join('、') || '未知原因'), true);
+        if (btn) { btn.disabled = false; btn.textContent = 'AI 换姿势（6 次调用）'; }
+        return;
+      }
+      S.SLOTS.forEach(function (def) {
+        var pose = POSE_BY_SLOT[def.id] || 'hold-front';
+        var pix = got[pose] || fallback;
+        if (!pix) return;
+        var slot = state.slots[def.id];
+        var built = buildTemplateSlotFromCharacter(pix, def.id);
+        slot.assetId = asset.id;
+        slot.frames = [asset.id];
+        slot.style = JSON.parse(JSON.stringify(src.style));
+        slot.preset = src.preset;
+        slot.cache.clear();
+        slot.template = built;
+        slot.hotspotManual = false;
+        slot.fps = src.fps;
+        applyMaster(slot);
+        applied++;
+      });
+      state.selected = 'Arrow';
+      state.frameIndex = 0;
+      applyMaster(state.slots.Arrow);
+      renderSlots(); renderAssets(); renderPreview(); renderSizes(); renderControls(); renderFacts();
+      setStatus('AI 重画完成：' + applied + ' 个光标（用了 ' + (poses.length - failed.length) + '/6 个姿势）' +
+        (failed.length ? '，失败：' + failed.join('、') : '') + ' · 直接导出整套主题');
+      pushMessage('agent', 'AI 换姿势完成，' + applied + ' 个槽位已合成。不满意可以再点一次重抽。');
+      if (btn) { btn.disabled = false; btn.textContent = 'AI 换姿势（6 次调用）'; }
+    }).catch(function (e) {
+      setStatus('AI 换姿势失败：' + e.message, true);
+      if (btn) { btn.disabled = false; btn.textContent = 'AI 换姿势（6 次调用）'; }
+    });
   }
   function exportTheme() {
     var ids = S.ORDER.filter(function (id) { return state.slots[id].frames.length; });
@@ -1408,6 +1559,7 @@
 
     D.$('#btn-fill-all').addEventListener('click', fillAllSlots);
     D.$('#btn-template').addEventListener('click', applyTemplate);
+    D.$('#btn-ai-pose').addEventListener('click', applyAIPoses);
     D.$('#btn-export-one').addEventListener('click', function () { exportSlot(state.selected); });
     D.$('#btn-export-zip').addEventListener('click', exportTheme);
     D.$('#btn-export-theme').addEventListener('click', exportTheme);

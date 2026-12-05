@@ -29,6 +29,8 @@ jobs:
         run: node test/ai.test.js
       - name: 主题包可安装性（INF / PS1 结构）
         run: node test/theme.test.js
+      - name: AI 网关（mock，不联网不花钱）
+        run: node test/gateway.test.js
       - name: 编码器回归
         run: node test/node-test.js
       - name: 端到端导出（引擎产出真实文件）

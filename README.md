@@ -142,6 +142,38 @@ key 只存在这台浏览器的 `localStorage`。
 用法：一次把 17 张图拖进来 → 每张按名字进对应槽位 → 调好风格 → 导出。
 名字对不上的图只会进素材库，不会覆盖已有绑定。
 
+## AI 换姿势（需要网关 + key，会产生费用）
+
+这是"角色按 17 个姿势重画"的路线。关键设计：**AI 只重画 6 个姿势，符号由我们自己画**——
+箭头/I形/手这些符号永远由 canvas 精确绘制，32px 下不会糊；AI 负责"角色摆姿势"。
+
+```
+浏览器 ──POST /api/pose──▶ 网关（server/gateway.js） ──▶ OpenAI / Gemini
+   ▲                            │
+   └────── 6 张姿势图 ───────────┘   → 前端用 17 个符号分别合成 → 导出整套
+```
+
+**零成本先跑通**（原样返回，只验证管线）：
+
+```powershell
+node server/gateway.js --port 8787 --provider mock
+# 打开 http://127.0.0.1:8787/  → 传图 → 「AI 换姿势」
+```
+
+**接真模型**（示例：OpenAI）：
+
+```powershell
+$env:AI_PROVIDER='openai'
+$env:AI_API_KEY='sk-...'
+$env:AI_MODEL='gpt-image-1'
+node server/gateway.js --port 8787
+```
+
+- 供应商可选：`openai` / `gemini`（`AI_PROVIDER`），模型用 `AI_MODEL` 覆盖
+- key 只存在网关进程里，前端永远拿不到；网关带**配额**（`--quota`，默认 60 次/进程）与调用日志
+- 成本：一套 = 6 次调用。按 1024px 编辑价（约 $0.04/张）算，**一套约 ¥1.5–3**（以供应商当期价格为准）
+- 失败会逐姿势降级：某个姿势失败时用 `hold-front` 顶上，不会整套报废
+
 ## 导出的东西
 
 | 文件 | 内容 |
