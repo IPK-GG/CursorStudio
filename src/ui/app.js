@@ -230,7 +230,12 @@
       state.lastRun = result;
       state.running = false;
 
-      var targets = o.slotId ? [o.slotId] : (SET.prefs.autobind ? S.ESSENTIAL : [state.selected]);
+      // 默认铺满全部 17 个槽位：导出的主题才是"整套"
+      var mode = SET.prefs.autobindMode || 'all';
+      var targets = o.slotId ? [o.slotId]
+        : (mode === 'all' ? S.ORDER.slice()
+          : mode === 'essential' ? S.ESSENTIAL.slice()
+          : [state.selected]);
       targets.forEach(function (id) {
         var slot = state.slots[id];
         slot.assetId = asset.id;
@@ -1292,8 +1297,8 @@
       var asset = state.assets[0];
       ok('跑完流水线', !!asset.subject && !!asset.lastRun);
       ok('背景分类正确', asset.analysis.background.kind === 'solid', 'kind=' + asset.analysis.background.kind);
-      ok('自动绑定常用槽位', S.ESSENTIAL.every(function (id) { return state.slots[id].master; }),
-        S.ESSENTIAL.join(','));
+      var autoBound = S.ORDER.filter(function (id) { return !!state.slots[id].master; }).length;
+      ok('导入后自动铺满 17 个槽位', autoBound === 17, 'bound=' + autoBound);
       var slot = state.slots.Arrow;
       ok('母版是 512', slot.master.w === 512 && slot.master.h === 512);
       ok('热点在母版范围内', slot.hotspot.x > 0 && slot.hotspot.x < 512 && slot.hotspot.y > 0 && slot.hotspot.y < 512,

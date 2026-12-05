@@ -12,14 +12,18 @@
   var PREFS_KEY = 'cursor-studio.prefs.v1';
   var prefs = {
     limit: 1024,
-    autobind: true,
+    autobindMode: 'all',
     animate: true
   };
 
   function loadPrefs() {
     try {
       var raw = localStorage.getItem(PREFS_KEY);
-      if (raw) Object.assign(prefs, JSON.parse(raw));
+      if (raw) {
+        var stored = JSON.parse(raw);
+        if (!stored.autobindMode && stored.autobind === false) stored.autobindMode = 'current';
+        Object.assign(prefs, stored);
+      }
     } catch (e) { /* 忽略损坏的存储 */ }
     return prefs;
   }
@@ -132,7 +136,7 @@
 
   function fillPrefsForm() {
     D.$('#pref-limit').value = String(prefs.limit);
-    D.$('#pref-autobind').checked = !!prefs.autobind;
+    if (D.$('#pref-autobind-mode')) D.$('#pref-autobind-mode').value = prefs.autobindMode || 'all';
     D.$('#pref-animate').checked = !!prefs.animate;
   }
 
@@ -181,10 +185,12 @@
         D.toast('处理长边上限：' + prefs.limit + ' px');
       });
     }
-    var autobind = D.$('#pref-autobind');
-    if (autobind) {
-      autobind.addEventListener('change', function () {
-        prefs.autobind = autobind.checked; savePrefs();
+    var autobindMode = D.$('#pref-autobind-mode');
+    if (autobindMode) {
+      autobindMode.addEventListener('change', function () {
+        prefs.autobindMode = autobindMode.value;
+        savePrefs();
+        D.toast(autobindMode.value === 'all' ? '以后新素材会自动铺满 17 个槽位' : '已改为只绑部分槽位');
       });
     }
     var animate = D.$('#pref-animate');

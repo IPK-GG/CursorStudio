@@ -246,7 +246,13 @@
       </select>
     </div>
     <div class="field">
-      <label class="switch"><input type="checkbox" id="pref-autobind"><span class="track"></span>新素材自动绑定到常用槽位（Arrow / IBeam / Hand / Wait）</label>
+      <label for="pref-autobind-mode">新素材导入后自动绑定到</label>
+      <select id="pref-autobind-mode">
+        <option value="all">全部 17 个槽位（推荐，导出的主题才是一整套）</option>
+        <option value="essential">只绑 4 个常用槽位（Arrow / IBeam / Hand / Wait）</option>
+        <option value="current">只绑当前选中的槽位</option>
+      </select>
+      <span class="help">选「全部」时，导入一张图就自动铺满，导出即用。</span>
     </div>
     <div class="field">
       <label class="switch"><input type="checkbox" id="pref-animate"><span class="track"></span>多帧时自动播放预览</label>
