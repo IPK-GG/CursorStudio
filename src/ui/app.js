@@ -1018,7 +1018,7 @@
     if (masters.length <= 1) {
       return TH.buildEntries(masters[0], hotspot, { encodePng: DRAW.encodePng }).then(function (bytes) {
         D.downloadBytes(bytes, id + '.cur', 'application/octet-stream');
-        setStatus('已下载 ' + id + '.cur（' + D.formatBytes(bytes.length) + '）');
+        setStatus('已下载 ' + id + '.cur（' + D.formatBytes(bytes.length) + '）· 这只是单个槽位，要整套请用「下载整套主题 .zip」');
       }).catch(function (e) {
         setStatus('生成失败：' + e.message, true);
       });
@@ -1043,6 +1043,33 @@
     });
   }
 
+  /** 把当前槽位的素材与样式铺到全部 17 个槽位：一键做出"整套"主题 */
+  function fillAllSlots() {
+    var src = selectedSlot();
+    if (!src.frames.length) { D.toast('先在当前槽位放一张图'); return; }
+    var assetId = src.assetId;
+    var style = JSON.parse(JSON.stringify(src.style));
+    var fps = src.fps;
+    S.SLOTS.forEach(function (def) {
+      var slot = state.slots[def.id];
+      slot.frames = [assetId];
+      slot.assetId = assetId;
+      slot.style = JSON.parse(JSON.stringify(style));
+      slot.preset = src.preset;
+      slot.cache.clear();
+      slot.hotspotMode = def.kind;
+      slot.hotspotManual = false;
+      slot.hotspotUV = null;
+      slot.fps = fps;
+      applyMaster(slot);
+    });
+    state.selected = 'Arrow';
+    state.frameIndex = 0;
+    applyMaster(state.slots.Arrow);
+    renderSlots(); renderAssets(); renderPreview(); renderSizes(); renderControls(); renderFacts();
+    setStatus('已铺满 17 个槽位，现在可以导出整套主题了');
+    D.toast('已把当前样式铺满全部 17 个槽位');
+  }
   function exportTheme() {
     var ids = S.ORDER.filter(function (id) { return state.slots[id].frames.length; });
     if (!ids.length) { setStatus('还没有绑定任何槽位', true); D.toast('先放一张图'); return Promise.resolve(); }
@@ -1063,8 +1090,9 @@
     return TH.buildThemeZip(state.themeName, items, { encodePng: DRAW.encodePng }).then(function (res) {
       var safe = String(state.themeName || '我的光标').replace(/[\\/:*?"<>|]/g, '_');
       D.downloadBytes(res.bytes, safe + '.zip', 'application/zip');
-      setStatus('已下载 ' + ids.length + ' 个光标的主题包（' + D.formatBytes(res.bytes.length) + '）');
-      D.toast('主题打包完成');
+      setStatus('已下载主题包：' + ids.length + ' 个光标 / ' + D.formatBytes(res.bytes.length) +
+        ' · 解压后双击「安装.cmd」，或右键「install.inf」→ 安装');
+      D.toast('主题包已下载，解压后双击 安装.cmd');
     }).catch(function (e) {
       setStatus('打包失败：' + e.message, true);
     });
@@ -1374,6 +1402,15 @@
           ok('帧可以删除', state.slots.Arrow.frames.length === beforeLen - 1,
             beforeLen + ' → ' + state.slots.Arrow.frames.length);
           ok('删帧后仍能出图', !!state.slots.Arrow.master);
+
+          fillAllSlots();
+          var filled = S.ORDER.filter(function (id) { return !!state.slots[id].master; });
+          ok('一键铺满 17 个槽位', filled.length === 17, 'bound=' + filled.length);
+          var badHotspot = S.ORDER.filter(function (id) {
+            var hs = state.slots[id].hotspot;
+            return !hs || hs.x < 0 || hs.x >= 512 || hs.y < 0 || hs.y >= 512;
+          });
+          ok('每个槽位的热点都在合法范围', badHotspot.length === 0, badHotspot.join(','));
 
           var fails = log.filter(function (l) { return l.indexOf('FAIL') === 0; }).length;
           log.push('----');
