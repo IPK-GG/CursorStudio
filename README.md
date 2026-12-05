@@ -1,5 +1,9 @@
 # Cursor Studio · 创意光标
 
+[![CI](https://github.com/IPK-GG/CursorStudio/actions/workflows/ci.yml/badge.svg)](https://github.com/IPK-GG/CursorStudio/actions/workflows/ci.yml)
+[![Deploy](https://github.com/IPK-GG/CursorStudio/actions/workflows/deploy.yml/badge.svg)](https://github.com/IPK-GG/CursorStudio/actions/workflows/deploy.yml)
+[![在线体验](https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E4%BD%93%E9%AA%8C-ipk--gg.github.io-2f8f5b)](https://ipk-gg.github.io/CursorStudio/)
+
 把**任意图片**变成一套能用的 Windows 鼠标光标。不是"上传到服务器跑一下再下载"，
 而是一条跑在浏览器里的流水线：**看懂图片 → 抠出主体 → 定风格 → 推热点 → 出一整套主题**，
 每一步都告诉你它为什么这么决定；不满意，一句话就能改。
