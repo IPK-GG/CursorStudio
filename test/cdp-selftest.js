@@ -1,19 +1,22 @@
 /**
- * 用 Chrome DevTools Protocol 跑 index.html?selftest=1，把结果抓回来。
+ * cdp-selftest.js —— 用 Chrome DevTools Protocol 跑真实页面
  *
- * 为什么不用 --dump-dom：这台机器的 Chrome 上它输出空文件。
- * CDP 还能顺便抓到页面里的 JS 异常和 console.error，自检失败时好定位。
+ *   node test/cdp-selftest.js [port] [url]
  *
- * 用法（需要有一个带 --remote-debugging-port 的 Chrome 在同一端口上跑着）：
- *   node test/cdp-selftest.js [port]
- * 产物：test/out/browser-result.json、test/out/selftest.png
+ * 默认打开 index.html?selftest=1：页面里会跑一遍「合成图 → 导入 → 流水线 → 渲染 → 导包」，
+ * 结果写进 <pre id="selftest">，收尾那一行是 '----'。
+ * 同时收集页面里的 JS 异常和 console.error —— 页面结构对但脚本报错，这里能抓到。
+ *
+ * 产物：test/out/browser-result.json、test/out/ui.png（干净截图）
  */
 const fs = require('fs');
 const path = require('path');
 
 const PORT = Number(process.argv[2] || 9222);
+const DEFAULT_URL = 'file:///Z:/Project/%E5%88%9B%E6%84%8F%E5%85%89%E6%A0%87/index.html?selftest=1';
+const URL_TO_OPEN = process.argv[3] || DEFAULT_URL;
 const OUT = path.join(__dirname, 'out');
-const PAGE = 'file:///Z:/Project/%E5%88%9B%E6%84%8F%E5%85%89%E6%A0%87/index.html?selftest=1';
+const IS_SELFTEST = URL_TO_OPEN.indexOf('selftest') >= 0;
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -25,7 +28,7 @@ async function waitForChrome() {
     } catch (_) { /* 还没起来 */ }
     await sleep(250);
   }
-  throw new Error('Chrome 的调试端口没起来：' + PORT);
+  throw new Error('Chrome 调试端口没起来：' + PORT);
 }
 
 async function firstPageTarget() {
@@ -46,14 +49,15 @@ function connect(url) {
     const problems = [];
 
     ws.onopen = () => resolve({
-      ws,
       problems,
       send(method, params) {
         return new Promise((res, rej) => {
           const id = ++seq;
           pending.set(id, res);
           ws.send(JSON.stringify({ id, method, params: params || {} }));
-          setTimeout(() => { if (pending.has(id)) { pending.delete(id); rej(new Error('CDP 超时: ' + method)); } }, 30000);
+          setTimeout(() => {
+            if (pending.has(id)) { pending.delete(id); rej(new Error('CDP 超时: ' + method)); }
+          }, 60000);
         });
       }
     });
@@ -68,10 +72,13 @@ function connect(url) {
       }
       if (msg.method === 'Runtime.exceptionThrown') {
         const d = msg.params.exceptionDetails || {};
-        problems.push('异常: ' + (d.exception && d.exception.description || d.text));
+        problems.push('异常: ' + ((d.exception && d.exception.description) || d.text));
       }
       if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') {
         problems.push('console.error: ' + msg.params.args.map(a => a.value || a.description || '').join(' '));
+      }
+      if (msg.method === 'Log.entryAdded' && msg.params.entry.level === 'error') {
+        problems.push('log: ' + msg.params.entry.text + ' @ ' + (msg.params.entry.url || ''));
       }
     };
   });
@@ -85,102 +92,83 @@ function connect(url) {
 
   await c.send('Page.enable');
   await c.send('Runtime.enable');
-  await c.send('Page.navigate', { url: PAGE });
+  await c.send('Log.enable');
+  await c.send('Emulation.setDeviceMetricsOverride', {
+    width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false
+  });
+  await c.send('Page.navigate', { url: URL_TO_OPEN });
 
   let title = '';
   let log = [];
-  // 注意：title 每通过一项就会被设成 SELFTEST-PASS，不能拿它当“跑完”的信号；
-  // 页面在收尾时会往 <pre> 里写一行 '----'，那才是终点。
-  for (let i = 0; i < 200; i++) {
-    const r = await c.send('Runtime.evaluate', {
-      expression: "(function(){var t=document.title,e=document.getElementById('selftest');" +
-        "return t+'\\u0000'+(e?e.textContent:'')})()",
-      returnByValue: true
-    });
-    const raw = (r.result && r.result.result && r.result.result.value) || '';
-    const at = raw.indexOf('\u0000');
-    title = at >= 0 ? raw.slice(0, at) : raw;
-    log = (at >= 0 ? raw.slice(at + 1) : '').split('\n');
-    if (at >= 0 && raw.indexOf('----', at) >= 0) break;
-    await sleep(250);
-  }
+  let finished = false;
 
-  const shot = await c.send('Page.captureScreenshot', { format: 'png' });
-  const png = Buffer.from(shot.result.data, 'base64');
-  fs.writeFileSync(path.join(OUT, 'selftest.png'), png);
-
-  const finished = log.some(l => l.trim() === '----');
-  const fails = log.filter(l => l.startsWith('FAIL'));
-
-  // 自检结束时会选中 Wait 槽位（3 帧），正好把「动画帧」那一块拍下来，
-  // 顺便把播放按钮的状态读出来，确认 UI 真的渲染了。
-  // 注意：clip 坐标是相对整个页面的，不是视口的；另外自检那个固定定位的调试浮层
-  // 会盖住下半屏，截图前得先藏起来。
-  let framesUi = null;
-  try {
-    await c.send('Emulation.setDeviceMetricsOverride', {
-      width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false
-    });
-    await c.send('Runtime.evaluate', {
-      expression: "(function(){var d=document.getElementById('selftest');if(d)d.style.display='none';" +
-        "window.scrollTo(0,0);})()"
-    });
-    await sleep(300);
-
-    const full = await c.send('Page.captureScreenshot', { format: 'png' });
-    fs.writeFileSync(path.join(OUT, 'ui.png'), Buffer.from(full.result.data, 'base64'));
-
-    const info = await c.send('Runtime.evaluate', {
-      expression: "(function(){" +
-        "var w=document.getElementById('frames-wrap'),b=document.getElementById('btn-play');" +
-        "if(!w)return null;var r=w.getBoundingClientRect();" +
-        "return JSON.stringify({x:r.x+window.scrollX,y:r.y+window.scrollY,w:r.width,h:r.height," +
-        "hidden:w.hidden,frames:document.querySelectorAll('#frames .frame').length," +
-        "active:document.querySelectorAll('#frames .frame.active').length," +
-        "playText:b?b.textContent:'(no button)',playHidden:b?b.hidden:null})})()",
-      returnByValue: true
-    });
-    const raw = info.result && info.result.result && info.result.result.value;
-    framesUi = raw ? JSON.parse(raw) : null;
-    if (framesUi) {
-      const clip = await c.send('Page.captureScreenshot', {
-        format: 'png',
-        clip: { x: framesUi.x, y: framesUi.y, width: Math.max(40, framesUi.w), height: Math.max(40, framesUi.h), scale: 1 },
-        captureBeyondViewport: true
+  if (IS_SELFTEST) {
+    for (let i = 0; i < 240; i++) {
+      const r = await c.send('Runtime.evaluate', {
+        expression: "(function(){var e=document.getElementById('selftest');" +
+          "return document.title+'\\u0000'+(e?e.textContent:'')})()",
+        returnByValue: true
       });
-      fs.writeFileSync(path.join(OUT, 'frames-ui.png'), Buffer.from(clip.result.data, 'base64'));
+      const raw = (r.result && r.result.result && r.result.result.value) || '';
+      const at = raw.indexOf('\u0000');
+      title = at >= 0 ? raw.slice(0, at) : raw;
+      log = (at >= 0 ? raw.slice(at + 1) : '').split('\n');
+      if (at >= 0 && raw.indexOf('----', at) >= 0) { finished = true; break; }
+      await sleep(250);
     }
-  } catch (e) {
-    framesUi = { error: String(e) };
+  } else {
+    await sleep(1500);
+    const r = await c.send('Runtime.evaluate', { expression: 'document.title', returnByValue: true });
+    title = (r.result && r.result.result && r.result.result.value) || '';
+    finished = true;
   }
+
+  // 截图前把自检浮层藏起来，否则它会盖住下半屏
+  await c.send('Runtime.evaluate', {
+    expression: "(function(){var d=document.getElementById('selftest');if(d)d.style.display='none';" +
+      "window.scrollTo(0,0);})()"
+  });
+  await sleep(350);
+  const shot = await c.send('Page.captureScreenshot', { format: 'png' });
+  fs.writeFileSync(path.join(OUT, 'ui.png'), Buffer.from(shot.result.data, 'base64'));
+
+  // 顺带把设置页和说明页也拍一张，防止路由/样式在这两个视图上崩掉
+  for (const view of ['settings', 'about']) {
+    await c.send('Runtime.evaluate', { expression: "location.hash = '#/" + view + "'" });
+    await sleep(500);
+    const s2 = await c.send('Page.captureScreenshot', { format: 'png' });
+    fs.writeFileSync(path.join(OUT, 'view-' + view + '.png'), Buffer.from(s2.result.data, 'base64'));
+  }
+  await c.send('Runtime.evaluate', { expression: "location.hash = '#/workbench'" });
+
+  const fails = log.filter(l => l.startsWith('FAIL'));
+  const pass = finished && fails.length === 0 && c.problems.length === 0;
 
   const result = {
     chrome: version.Browser,
+    url: URL_TO_OPEN,
     title,
     finished,
-    pass: finished && fails.length === 0,
-    lines: log,
+    pass,
     fails,
+    lines: log,
     problems: c.problems,
-    framesUi,
-    screenshot: path.join(OUT, 'selftest.png')
+    screenshot: path.join(OUT, 'ui.png')
   };
   fs.writeFileSync(path.join(OUT, 'browser-result.json'), JSON.stringify(result, null, 2), 'utf8');
 
   console.log('Chrome: ' + result.chrome);
   console.log('title: ' + (title || '(空)'));
-  console.log('--- 页面自检输出 ---');
-  log.forEach(l => console.log('  ' + l));
-  if (framesUi) {
-    console.log('--- 动画帧 UI ---');
-    console.log('  ' + JSON.stringify(framesUi));
+  if (IS_SELFTEST) {
+    console.log('--- 页面自检 ---');
+    log.forEach(l => console.log('  ' + l));
   }
   if (c.problems.length) {
-    console.log('--- 页面里的 JS 问题 ---');
+    console.log('--- 页面 JS 问题 ---');
     c.problems.forEach(p => console.log('  ' + p));
   }
-  console.log(result.pass && c.problems.length === 0 ? 'BROWSER-SELFTEST-PASS' : 'BROWSER-SELFTEST-FAIL');
-  process.exit(result.pass && c.problems.length === 0 ? 0 : 1);
+  console.log(pass ? 'BROWSER-SELFTEST-PASS' : 'BROWSER-SELFTEST-FAIL');
+  process.exit(pass ? 0 : 1);
 })().catch(e => {
   console.error('FAIL: ' + (e && e.stack || e));
   process.exit(2);

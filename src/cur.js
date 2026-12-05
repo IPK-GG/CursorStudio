@@ -7,7 +7,12 @@
 (function (root, factory) {
   var mod = factory();
   if (typeof module === 'object' && module.exports) module.exports = mod;
-  else root.CurFormat = mod;
+  else {
+    root.CurFormat = mod;
+    // v2 的引擎模块统一挂在 CS 命名空间下，这里一并暴露，避免主题打包拿不到编码器
+    root.CS = root.CS || {};
+    root.CS.cur = mod;
+  }
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
