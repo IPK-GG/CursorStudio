@@ -18,6 +18,14 @@ const PAGE = 'file:///Z:/Project/%E5%88%9B%E6%84%8F%E5%85%89%E6%A0%87/index.html
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+async function assetCount(c) {
+  const r = await c.send('Runtime.evaluate', {
+    expression: '(window.CS_UI && window.CS_UI.app) ? window.CS_UI.app.state.assets.length : -1',
+    returnByValue: true
+  });
+  return (r.result && r.result.result && r.result.result.value);
+}
+
 async function waitForChrome() {
   for (let i = 0; i < 80; i++) {
     try {
@@ -97,11 +105,15 @@ function connect(url) {
 
   for (let i = 0; i < files.length; i++) {
     const file = files[i];
+    const before = await assetCount(c);
     await c.send('DOM.setFileInputFiles', { nodeId: inputNode, files: [path.join(FIX, file)] });
-    // 触发 change（有些 CDP 版本不会自动派发）
-    await c.send('Runtime.evaluate', {
-      expression: "document.getElementById('file-input').dispatchEvent(new Event('change'))"
-    });
+    // 有些 CDP/Chrome 版本会自动派发 change；重复派发会把同一张图加两遍
+    await sleep(400);
+    if ((await assetCount(c)) === before) {
+      await c.send('Runtime.evaluate', {
+        expression: "document.getElementById('file-input').dispatchEvent(new Event('change'))"
+      });
+    }
 
     // 等流水线结束：running === false 且素材数增加
     let info = null;
