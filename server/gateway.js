@@ -45,7 +45,20 @@ function parseArgs(argv) {
 
 const args = parseArgs(process.argv);
 const PROVIDER = (args.provider || process.env.AI_PROVIDER || 'mock').toLowerCase();
-const API_KEY = process.env.AI_API_KEY || '';
+function readKey() {
+  if (process.env.AI_API_KEY) return String(process.env.AI_API_KEY).trim();
+  // 本地开发：把 key 放 .secrets/ai.key（已 gitignore），不用出现在命令行里
+  const candidates = [
+    path.join(__dirname, '..', '.secrets', 'ai.key'),
+    path.join(__dirname, '.secrets', 'ai.key')
+  ];
+  for (const p of candidates) {
+    try { if (fs.existsSync(p)) return fs.readFileSync(p, 'utf8').trim(); } catch (e) { /* ignore */ }
+  }
+  return '';
+}
+
+const API_KEY = readKey();
 const MODEL = process.env.AI_MODEL || '';
 const QUOTA = args.quota || Number(process.env.AI_QUOTA || 60);
 
