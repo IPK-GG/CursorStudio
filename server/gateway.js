@@ -60,7 +60,17 @@ function readKey() {
 
 const API_KEY = readKey();
 const MODEL = process.env.AI_MODEL || '';
+const BASE = (process.env.AI_BASE_URL || '').replace(/\/+$/, '');
 const QUOTA = args.quota || Number(process.env.AI_QUOTA || 60);
+
+function defaultModel() {
+  if (MODEL) return MODEL;
+  if (PROVIDER === 'openai') return 'gpt-image-1';
+  if (PROVIDER === 'gemini') return 'gemini-2.5-flash-image';
+  if (PROVIDER === 'dashscope' || PROVIDER === 'qwen') return 'qwen-image-edit-plus';
+  if (PROVIDER === 'volc' || PROVIDER === 'seededit') return 'doubao-seededit-3-0-i2i-250628';
+  return 'mock';
+}
 
 const state = { used: 0, startedAt: new Date().toISOString(), lastError: '' };
 
@@ -170,11 +180,85 @@ async function callGemini(req) {
   return out;
 }
 
+/** 把远端图片 URL 抓成 data URL（Qwen 返回的是临时链接） */
+async function fetchAsDataUrl(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('抓取生成图失败 HTTP ' + res.status);
+  const buf = Buffer.from(await res.arrayBuffer());
+  const mime = res.headers.get('content-type') || 'image/png';
+  return 'data:' + mime + ';base64,' + buf.toString('base64');
+}
+
+function imageFromAny(value) {
+  if (!value) throw new Error('供应商没返回图片');
+  if (String(value).indexOf('data:') === 0) return Promise.resolve(String(value));
+  if (/^https?:/.test(value)) return fetchAsDataUrl(value);
+  return Promise.resolve('data:image/png;base64,' + value);
+}
+
+/** 阿里云百炼 / 通义千问 图像编辑（qwen-image-edit 系列） */
+async function callDashScope(req) {
+  const model = MODEL || 'qwen-image-edit-plus';
+  const url = (BASE || 'https://dashscope.aliyuncs.com') +
+    '/api/v1/services/aigc/multimodal-generation/generation';
+  const body = {
+    model: model,
+    input: {
+      messages: [{
+        role: 'user',
+        content: [
+          { image: req.image },
+          { text: buildPrompt(req.pose, req.style) }
+        ]
+      }]
+    },
+    parameters: { n: 1, watermark: false }
+  };
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + API_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error('DashScope HTTP ' + res.status + ': ' + text.slice(0, 300));
+  const json = JSON.parse(text);
+  const content = (((json.output || {}).choices || [])[0] || {}).message || {};
+  const item = (content.content || []).filter(function (c) { return c.image; })[0];
+  if (!item) throw new Error('DashScope 返回里没有图片：' + text.slice(0, 200));
+  return [{ mime: 'image/png', dataUrl: await imageFromAny(item.image) }];
+}
+
+/** 火山方舟 SeedEdit（图片指令编辑） */
+async function callVolc(req) {
+  const model = MODEL || 'doubao-seededit-3-0-i2i-250628';
+  const url = (BASE || 'https://ark.cn-beijing.volces.com') + '/api/v3/images/generations';
+  const body = {
+    model: model,
+    prompt: buildPrompt(req.pose, req.style),
+    image: req.image,
+    response_format: 'b64_json',
+    size: '1024x1024',
+    watermark: false
+  };
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + API_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error('火山方舟 HTTP ' + res.status + ': ' + text.slice(0, 300));
+  const json = JSON.parse(text);
+  const d = (json.data || [])[0];
+  if (!d) throw new Error('火山方舟返回里没有图片：' + text.slice(0, 200));
+  return [{ mime: 'image/png', dataUrl: await imageFromAny(d.b64_json || d.url) }];
+}
 async function callProvider(req) {
   if (PROVIDER === 'mock') return callMock(req);
   if (!API_KEY) throw new Error('没有配置 AI_API_KEY');
   if (PROVIDER === 'openai') return callOpenAI(req);
   if (PROVIDER === 'gemini') return callGemini(req);
+  if (PROVIDER === 'dashscope' || PROVIDER === 'qwen') return callDashScope(req);
+  if (PROVIDER === 'volc' || PROVIDER === 'seededit') return callVolc(req);
   throw new Error('不支持的供应商：' + PROVIDER);
 }
 
@@ -238,7 +322,7 @@ const server = http.createServer((req, res) => {
     sendJson(res, 200, {
       status: 'ok',
       provider: PROVIDER,
-      model: MODEL || (PROVIDER === 'openai' ? 'gpt-image-1' : PROVIDER === 'gemini' ? 'gemini-2.5-flash-image' : 'mock'),
+      model: MODEL || defaultModel(),
       hasKey: !!API_KEY,
       used: state.used,
       quota: QUOTA,

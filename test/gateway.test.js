@@ -1,21 +1,18 @@
 /**
- * gateway.test.js —— AI 网关的零成本自测（mock 供应商，不联网、不花钱）
+ * gateway.test.js —— AI 网关自测（全部零成本：mock 与假供应商，不联网、不花钱）
  *
  *   node test/gateway.test.js
  *
- * 验：起服务、配对接口、错误处理、配额、CORS、静态站点
+ * 覆盖：健康检查、mock 返回、缺参 400、配额 429、CORS、静态站点、
+ *       DashScope（Qwen 图像编辑）与火山 SeedEdit 两个真实适配器的请求/解析
  */
 'use strict';
 
+const http = require('http');
 const { spawn } = require('child_process');
 const path = require('path');
-const fs = require('fs');
-const os = require('os');
 
 const ROOT = path.join(__dirname, '..');
-const PORT = 8791;
-const BASE = 'http://127.0.0.1:' + PORT;
-
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let pass = 0, fail = 0;
@@ -24,82 +21,154 @@ function check(name, cond, extra) {
   else { fail++; console.log('FAIL ' + name + (extra ? ' | ' + extra : '')); }
 }
 
-async function waitHealth() {
-  for (let i = 0; i < 60; i++) {
-    try {
-      const r = await fetch(BASE + '/health');
-      if (r.ok) return await r.json();
-    } catch (e) { /* 还没起来 */ }
-    await sleep(200);
-  }
-  throw new Error('网关没起来');
-}
-
-// 一张 1×1 的透明 PNG
 const PNG_1PX = 'data:image/png;base64,' +
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 
-(async () => {
-  const child = spawn(process.execPath, [
+async function waitHealth(port) {
+  for (let i = 0; i < 60; i++) {
+    try {
+      const r = await fetch('http://127.0.0.1:' + port + '/health');
+      if (r.ok) return await r.json();
+    } catch (e) { /* 等 */ }
+    await sleep(200);
+  }
+  throw new Error('网关没起来：' + port);
+}
+
+function startGateway(port, provider, extraEnv, extraArgs) {
+  return spawn(process.execPath, [
     path.join(ROOT, 'server', 'gateway.js'),
-    '--port', String(PORT), '--provider', 'mock', '--quota', '2', '--root', ROOT
-  ], { stdio: 'ignore' });
+    '--port', String(port), '--provider', provider, '--root', ROOT
+  ].concat(extraArgs || []), {
+    stdio: 'ignore',
+    env: Object.assign({}, process.env, extraEnv || {})
+  });
+}
+
+/** 假供应商：模拟 DashScope 与火山方舟的响应 */
+function startFakeProvider(port) {
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      res.setHeader('Content-Type', 'application/json');
+      if (req.url.indexOf('multimodal-generation') >= 0) {
+        res.end(JSON.stringify({
+          output: { choices: [{ message: { content: [{ image: 'QUJD' }] } }] }
+        }));
+        return;
+      }
+      if (req.url.indexOf('/images/generations') >= 0) {
+        res.end(JSON.stringify({ data: [{ b64_json: 'QUJD' }] }));
+        return;
+      }
+      res.statusCode = 404;
+      res.end('{}');
+    });
+  });
+  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve(server)));
+}
+
+(async () => {
+  const children = [];
+  let fake = null;
 
   try {
-    const health = await waitHealth();
+    /* ---------------------------------------------- 1. mock 基本行为 */
+    const gw1 = startGateway(8791, 'mock', { AI_API_KEY: '' }, ['--quota', '2']);
+    children.push(gw1);
+    const health = await waitHealth(8791);
     check('网关启动', health.status === 'ok');
     check('供应商为 mock', health.provider === 'mock', health.provider);
     check('mock 不需要 key', health.hasKey === false);
     check('配额 2 次', health.quota === 2, String(health.quota));
 
-    // 1. 正常调用
-    let res = await fetch(BASE + '/api/pose', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+    let res = await fetch('http://127.0.0.1:8791/api/pose', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ image: PNG_1PX, pose: 'hold-front' })
     });
     let json = await res.json();
-    check('第一次调用成功', res.ok && json.ok === true, JSON.stringify(json).slice(0, 120));
-    check('返回图片数组', Array.isArray(json.images) && json.images.length === 1);
+    check('mock 调用成功', res.ok && json.ok === true);
     check('mock 原样返回', json.images[0].dataUrl === PNG_1PX);
     check('带上 pose 与耗时', json.pose === 'hold-front' && typeof json.ms === 'number');
     check('CORS 头存在', res.headers.get('access-control-allow-origin') === '*');
 
-    // 2. 缺 image
-    res = await fetch(BASE + '/api/pose', {
+    res = await fetch('http://127.0.0.1:8791/api/pose', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ pose: 'hold-left' })
     });
     json = await res.json();
-    check('缺少图片返回 400', res.status === 400 && json.ok === false, json.error);
+    check('缺图片返回 400', res.status === 400 && json.ok === false, json.error);
 
-    // 3. 第二次调用（配额内）
-    res = await fetch(BASE + '/api/pose', {
+    await fetch('http://127.0.0.1:8791/api/pose', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ image: PNG_1PX, pose: 'hold-top' })
     });
-    check('第二次调用仍成功', res.ok);
-
-    // 4. 第三次超配额
-    res = await fetch(BASE + '/api/pose', {
+    res = await fetch('http://127.0.0.1:8791/api/pose', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ image: PNG_1PX, pose: 'hold-right' })
     });
     json = await res.json();
-    check('超出配额返回 429', res.status === 429 && /配额/.test(json.error), json.error);
+    check('超配额返回 429', res.status === 429 && /配额/.test(json.error), json.error);
 
-    // 5. 健康检查里的用量
-    const h2 = await (await fetch(BASE + '/health')).json();
+    const h2 = await (await fetch('http://127.0.0.1:8791/health')).json();
     check('用量计数正确', h2.used === 2, 'used=' + h2.used);
 
-    // 6. 静态站点
-    res = await fetch(BASE + '/index.html');
-    const html = await res.text();
-    check('同源提供静态站点', res.ok && html.indexOf('Cursor Studio') >= 0);
-    res = await fetch(BASE + '/no-such-file');
-    check('不存在的文件返回 404', res.status === 404);
+    res = await fetch('http://127.0.0.1:8791/index.html');
+    check('同源静态站点', res.ok && (await res.text()).indexOf('Cursor Studio') >= 0);
+    check('不存在的文件 404', (await fetch('http://127.0.0.1:8791/none')).status === 404);
+
+    /* ------------------------------------- 2. DashScope（Qwen 图像编辑） */
+    fake = await startFakeProvider(8793);
+    const gw2 = startGateway(8795, 'dashscope', {
+      AI_API_KEY: 'test-key', AI_BASE_URL: 'http://127.0.0.1:8793'
+    });
+    children.push(gw2);
+    const h3 = await waitHealth(8795);
+    check('DashScope 默认模型', h3.model === 'qwen-image-edit-plus', h3.model);
+    check('DashScope 识别到 key', h3.hasKey === true);
+
+    res = await fetch('http://127.0.0.1:8795/api/pose', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image: PNG_1PX, pose: 'hold-front' })
+    });
+    json = await res.json();
+    check('DashScope 调用成功', res.ok && json.ok === true, JSON.stringify(json).slice(0, 160));
+    check('DashScope 解析出图片', json.ok && /^data:image\/png;base64,QUJD$/.test(json.images[0].dataUrl),
+      json.ok ? json.images[0].dataUrl.slice(0, 40) : json.error);
+
+    /* ------------------------------------------- 3. 火山 SeedEdit */
+    const gw3 = startGateway(8796, 'volc', {
+      AI_API_KEY: 'test-key', AI_BASE_URL: 'http://127.0.0.1:8793'
+    });
+    children.push(gw3);
+    const h4 = await waitHealth(8796);
+    check('火山默认模型', h4.model === 'doubao-seededit-3-0-i2i-250628', h4.model);
+
+    res = await fetch('http://127.0.0.1:8796/api/pose', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image: PNG_1PX, pose: 'push-forward' })
+    });
+    json = await res.json();
+    check('火山调用成功', res.ok && json.ok === true, JSON.stringify(json).slice(0, 160));
+    check('火山解析出图片', json.ok && /^data:image\/png;base64,QUJD$/.test(json.images[0].dataUrl),
+      json.ok ? json.images[0].dataUrl.slice(0, 40) : json.error);
+
+    /* ------------------------------------- 4. 供应商报错要能透传 */
+    const gw4 = startGateway(8797, 'dashscope', {
+      AI_API_KEY: 'test-key', AI_BASE_URL: 'http://127.0.0.1:9'   // 打不通
+    });
+    children.push(gw4);
+    await waitHealth(8797);
+    res = await fetch('http://127.0.0.1:8797/api/pose', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image: PNG_1PX, pose: 'hold-front' })
+    });
+    json = await res.json();
+    check('供应商不可达时返回 502 且带原因', res.status === 502 && json.ok === false && !!json.error, json.error);
   } finally {
-    child.kill('SIGKILL');
+    children.forEach((c) => { try { c.kill('SIGKILL'); } catch (e) { /* ignore */ } });
+    if (fake) fake.close();
   }
 
   console.log('\n----');

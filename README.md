@@ -169,7 +169,17 @@ $env:AI_MODEL='gpt-image-1'
 node server/gateway.js --port 8787
 ```
 
-- 供应商可选：`openai` / `gemini`（`AI_PROVIDER`），模型用 `AI_MODEL` 覆盖
+支持的供应商（`AI_PROVIDER`，模型用 `AI_MODEL` 覆盖，网关地址可用 `AI_BASE_URL` 改）：
+
+| 供应商 | `AI_PROVIDER` | 默认模型 | 参考单价 | 备注 |
+| --- | --- | --- | --- | --- |
+| 阿里云百炼（通义千问） | `dashscope` / `qwen` | `qwen-image-edit-plus` | 0.2–0.5 元/张 | 国内支付、延迟低；`qwen-image-edit` 0.3、`qwen-image-edit-max` 0.5 |
+| 火山方舟（豆包 SeedEdit） | `volc` / `seededit` | `doubao-seededit-3-0-i2i-250628` | 约 0.2–0.3 元/张 | 指令编辑强，国内支付 |
+| OpenAI | `openai` | `gpt-image-1` | 约 $0.04/张 | 角色一致性较好，需外币卡 |
+| Google Gemini | `gemini` | `gemini-2.5-flash-image` | 约 $0.039/张 | 快、便宜，需外币卡 |
+| 本地 mock | `mock` | — | 0 | 原样返回，联调用 |
+
+按一套 6 张算：Qwen ≈ **1.2 元/套**，SeedEdit ≈ 1.2–1.8 元，OpenAI/Gemini ≈ 1.8 元。价格以各家官网当期为准。
 - key 只存在网关进程里，前端永远拿不到；网关带**配额**（`--quota`，默认 60 次/进程）与调用日志
 - 成本：一套 = 6 次调用。按 1024px 编辑价（约 $0.04/张）算，**一套约 ¥1.5–3**（以供应商当期价格为准）
 - 失败会逐姿势降级：某个姿势失败时用 `hold-front` 顶上，不会整套报废
