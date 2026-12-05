@@ -1425,6 +1425,24 @@
    * AI 换姿势：6 个姿势各调一次网关，再用 17 个符号分别合成。
    * 6 次而不是 17 次，是成本上最关键的设计。
    */
+  /* ------------------------------------------------ AI 网关状态与费用 */
+
+  var aiInfo = null;
+
+  function probeGateway() {
+    var base = gatewayBase();
+    if (!base) return;
+    fetch(base + '/health').then(function (r) { return r.json(); }).then(function (j) {
+      if (!j || j.status !== 'ok') return;
+      aiInfo = j;
+      var btn = D.$('#btn-ai-pose');
+      if (btn && !btn.disabled) {
+        var per = Number(j.pricePerImage || 0.5);
+        btn.textContent = 'AI 换姿势（17 次 ≈ ¥' + (17 * per).toFixed(1) + '）';
+      }
+      setStatus('AI 网关已连接：' + (j.model || j.provider) + ' · 已用 ' + j.used + '/' + j.quota);
+    }).catch(function () { /* 没有网关就静默 */ });
+  }
   /** 符号的英文名（写进提示词，让模型知道要空出什么地方） */
   var AI_GLYPH_EN = {
     arrow: 'big arrow cursor', question: 'question mark', hourglass: 'hourglass',
@@ -1480,6 +1498,14 @@
     var btn = D.$('#btn-ai-pose');
     var label = perSlot ? 'AI 换姿势（17 次调用）' : 'AI 换姿势（6 次调用）';
     if (btn) { btn.disabled = true; btn.textContent = 'AI 重画中…'; }
+
+    var per = aiInfo && aiInfo.pricePerImage ? Number(aiInfo.pricePerImage) : 0.5;
+    var n0 = (typeof window !== 'undefined' && window.__AI_ONLY__ && window.__AI_ONLY__.length) ? window.__AI_ONLY__.length : (perSlot ? S.ORDER.length : 6);
+    if (typeof window === 'undefined' || !window.__AI_SKIP_CONFIRM__) {
+      var okGo = window.confirm('将调用 ' + n0 + ' 次 ' + ((aiInfo && aiInfo.model) || '图像模型') + '，' +
+        '预计约 ¥' + (n0 * per).toFixed(1) + '。继续？');
+      if (!okGo) { D.toast('已取消，没有产生费用'); return; }
+    }
 
     var only = (typeof window !== 'undefined' && window.__AI_ONLY__ && window.__AI_ONLY__.length) ? window.__AI_ONLY__ : null;
     var taskIds = only || S.ORDER;
@@ -1779,6 +1805,7 @@
     buildPalette();
     wireUpload();
     wireChrome();
+  probeGateway();
     wireControls();
     wirePreviewDrag();
     wireCloud();

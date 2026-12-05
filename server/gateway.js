@@ -367,6 +367,8 @@ const server = http.createServer((req, res) => {
       hasKey: !!API_KEY,
       used: state.used,
       quota: QUOTA,
+      pricePerImage: Number(process.env.AI_PRICE || 0.5),
+      modelLabel: defaultModel(),
       startedAt: state.startedAt,
       lastError: state.lastError
     });

@@ -109,6 +109,7 @@ function connect(url) {
     await sleep(250);
   }
 
+  await c.send('Runtime.evaluate', { expression: 'window.__AI_SKIP_CONFIRM__ = true' });
   if (ONLY) { console.log('只跑：' + ONLY.join(', ')); await c.send('Runtime.evaluate', { expression: 'window.__AI_ONLY__ = ' + JSON.stringify(ONLY) }); }
   if (LOCAL) { console.log('离线重放：' + LOCAL.length + ' 张已生成的图（不调 API）'); await c.send('Runtime.evaluate', { expression: 'window.__AI_LOCAL__ = ' + JSON.stringify(LOCAL) }); }
   console.log('角色已上传，点「AI 换姿势」（' + EXPECT + ' 次调用）…');
