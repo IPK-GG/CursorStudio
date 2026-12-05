@@ -51,6 +51,7 @@
       hotspotUV: null,
       hotspot: null,
       view: null,
+      template: null,
       fps: 8,
       rmbg: true,
       tol: 26,
@@ -314,6 +315,21 @@
   }
 
   function frameView(slot, index) {
+    // 模板合成的槽位：图不是 style 渲染出来的，直接用合成结果和它自己的热点
+    if (slot.template) {
+      return {
+        asset: assetById(slot.frames[0]),
+        pixmap: slot.template.pixmap,
+        meta: { master: 512, dx: 0, dy: 0, dw: 512, dh: 512 },
+        uv: { u: slot.template.uv[0], v: slot.template.uv[1] },
+        hotspot: {
+          u: slot.template.uv[0],
+          v: slot.template.uv[1],
+          x: slot.template.hotspot.x,
+          y: slot.template.hotspot.y
+        }
+      };
+    }
     var asset = assetById(slot.frames[index]);
     var m = masterFor(slot, asset);
     if (!m) return null;
@@ -539,6 +555,7 @@
       if (needRun) return;
       slot.assetId = asset.id;
       slot.frames = [asset.id];
+      slot.template = null;
       slot.hotspotManual = false;
       slot.hotspotUV = null;
       slot.hotspotMode = S.byId(slotId).kind;
@@ -736,6 +753,7 @@
     if (!slot.assetId) { D.toast('先给这个槽位绑定一张图'); return; }
     mutator(slot.style);
     slot.preset = null;
+    slot.template = null;   // 改了样式，模板合成就作废
     slot.styleVersion++;
     var asset = activeAsset();
     applyMaster(slot);
@@ -822,6 +840,7 @@
     D.$('#btn-clear-slot').addEventListener('click', function () {
       var slot = selectedSlot();
       slot.assetId = null; slot.frames = []; slot.master = null; slot.thumb = null;
+      slot.template = null;
       slot.hotspot = null; slot.style = ST.preset('flat');
       renderSlots(); renderPreview(); renderSizes(); renderControls(); renderFacts();
       D.toast('已清空「' + S.byId(state.selected).label + '」');
@@ -1074,6 +1093,7 @@
       var slot = state.slots[def.id];
       slot.frames = [assetId];
       slot.assetId = assetId;
+      slot.template = null;
       slot.style = JSON.parse(JSON.stringify(style));
       slot.preset = src.preset;
       slot.cache.clear();
@@ -1188,7 +1208,8 @@
         var slot = state.slots[id];
         var asset = assetById(slot.frames[0]);
         if (!asset || !asset.subject) return null;
-        var big = ST.render(asset.subject, slot.style, { master: 1024 }).pixmap;
+        var big = slot.template ? P.resize(slot.template.pixmap, 1024, 1024)
+          : ST.render(asset.subject, slot.style, { master: 1024 }).pixmap;
         return DRAW.encodePng(big).then(function (png) {
           extras.push({ name: 'masters/' + id + '.png', data: png });
         });
@@ -1209,6 +1230,106 @@
         }, 'image/png');
       });
     });
+  }
+  /* ------------------------------------------------ 模板合成（角色 + 符号） */
+
+  /** 把单色图形染成指定颜色（用于白色描边层） */
+  function tintedCanvas(src, color, size) {
+    var c = document.createElement('canvas');
+    c.width = c.height = size;
+    var g = c.getContext('2d');
+    g.drawImage(src, 0, 0);
+    g.globalCompositeOperation = 'source-in';
+    g.fillStyle = color;
+    g.fillRect(0, 0, size, size);
+    return c;
+  }
+
+  /** 画一个「深色符号 + 白色贴纸边 + 投影」的贴纸 */
+  function glyphSticker(glyphId, size) {
+    var shape = document.createElement('canvas');
+    shape.width = shape.height = size;
+    var g = shape.getContext('2d');
+    g.fillStyle = '#2b2b33';
+    g.strokeStyle = '#2b2b33';
+    g.lineWidth = Math.max(2, size * 0.02);
+    CS.glyphs.draw(g, glyphId, size, 'fill');
+
+    var white = tintedCanvas(shape, '#ffffff', size);
+    var out = document.createElement('canvas');
+    out.width = out.height = size;
+    var o = out.getContext('2d');
+
+    o.save();
+    o.shadowColor = 'rgba(0,0,0,.45)';
+    o.shadowBlur = size * 0.07;
+    o.shadowOffsetY = size * 0.035;
+    o.drawImage(white, 0, 0);
+    o.restore();
+
+    var r = size * 0.05;
+    [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(function (d) {
+      o.drawImage(white, d[0] * r, d[1] * r);
+    });
+    o.drawImage(shape, 0, 0);
+    return out;
+  }
+
+  /** 单个槽位的合成结果：角色压在右下，符号压在上面 */
+  function buildTemplateSlot(asset, slotId, style) {
+    var glyphId = CS.glyphs.SLOT_GLYPH[slotId] || 'arrow';
+    var charMaster = ST.render(asset.subject, style, { master: 512 }).pixmap;
+
+    var canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 512;
+    var ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+
+    var ch = 360;
+    ctx.drawImage(DRAW.toCanvas(P.resize(charMaster, ch, ch)), 512 - ch - 14, 512 - ch - 14);
+
+    var gs = 320;
+    var gx = 56;
+    var gy = 64;
+    ctx.drawImage(glyphSticker(glyphId, gs), gx, gy);
+
+    var img = ctx.getImageData(0, 0, 512, 512);
+    var hp = CS.glyphs.hotspot(glyphId);
+    return {
+      pixmap: { w: 512, h: 512, data: new Uint8ClampedArray(img.data) },
+      hotspot: { x: Math.round(gx + hp[0] * gs), y: Math.round(gy + hp[1] * gs) },
+      uv: [hp[0], hp[1]]
+    };
+  }
+
+  /** 用当前槽位的角色，一次生成 17 个「角色 + 符号」光标 */
+  function applyTemplate() {
+    var src = selectedSlot();
+    var asset = assetById(src.assetId);
+    if (!asset || !asset.subject) { D.toast('先在当前槽位放一张角色图'); return; }
+    setStatus('正在合成 17 个模板光标…');
+
+    S.SLOTS.forEach(function (def) {
+      var slot = state.slots[def.id];
+      var built = buildTemplateSlot(asset, def.id, src.style);
+      slot.assetId = asset.id;
+      slot.frames = [asset.id];
+      slot.style = JSON.parse(JSON.stringify(src.style));
+      slot.preset = src.preset;
+      slot.cache.clear();
+      slot.template = built;
+      slot.hotspotManual = false;
+      slot.fps = src.fps;
+      applyMaster(slot);
+    });
+
+    state.selected = 'Arrow';
+    state.frameIndex = 0;
+    applyMaster(state.slots.Arrow);
+    renderSlots(); renderAssets(); renderPreview(); renderSizes(); renderControls(); renderFacts();
+    setStatus('已按模板合成 17 个光标（角色 + 符号），直接导出整套主题即可');
+    D.toast('模板合成完成：17 个光标');
   }
   function exportTheme() {
     var ids = S.ORDER.filter(function (id) { return state.slots[id].frames.length; });
@@ -1285,6 +1406,8 @@
       state.themeName = e.target.value.trim() || '我的光标';
     });
 
+    D.$('#btn-fill-all').addEventListener('click', fillAllSlots);
+    D.$('#btn-template').addEventListener('click', applyTemplate);
     D.$('#btn-export-one').addEventListener('click', function () { exportSlot(state.selected); });
     D.$('#btn-export-zip').addEventListener('click', exportTheme);
     D.$('#btn-export-theme').addEventListener('click', exportTheme);
@@ -1546,14 +1669,27 @@
             beforeLen + ' → ' + state.slots.Arrow.frames.length);
           ok('删帧后仍能出图', !!state.slots.Arrow.master);
 
-          fillAllSlots();
+          // 走真实按钮，验证事件确实接上了（之前就是这里断的）
+          D.$('#btn-fill-all').click();
           var filled = S.ORDER.filter(function (id) { return !!state.slots[id].master; });
-          ok('一键铺满 17 个槽位', filled.length === 17, 'bound=' + filled.length);
+          ok('按钮「铺满 17 个槽位」生效', filled.length === 17, 'bound=' + filled.length);
           var badHotspot = S.ORDER.filter(function (id) {
             var hs = state.slots[id].hotspot;
             return !hs || hs.x < 0 || hs.x >= 512 || hs.y < 0 || hs.y >= 512;
           });
           ok('每个槽位的热点都在合法范围', badHotspot.length === 0, badHotspot.join(','));
+
+          // 模板合成：角色 + 符号
+          D.$('#btn-template').click();
+          var tplCount = S.ORDER.filter(function (id) { return !!state.slots[id].template; }).length;
+          ok('按钮「用模板合成」生成 17 个', tplCount === 17, 'tpl=' + tplCount);
+          var tArrow = state.slots.Arrow.template;
+          var plainArrow = masterFor(state.slots.Arrow, assetById(state.slots.Arrow.assetId));
+          ok('模板图与普通渲染不同', !!(tArrow && plainArrow && tArrow.pixmap !== plainArrow.pixmap));
+          ok('模板热点落在画布内',
+            !!tArrow && tArrow.hotspot.x >= 0 && tArrow.hotspot.x < 512 &&
+            tArrow.hotspot.y >= 0 && tArrow.hotspot.y < 512,
+            'hotspot=' + (tArrow ? tArrow.hotspot.x + ',' + tArrow.hotspot.y : '(空)'));
 
           // 导出配套产物：1024 母版 / 总览 / manifest / 映射表
           return buildThemeExtras(S.ORDER.slice()).then(function (extras) {

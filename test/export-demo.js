@@ -113,6 +113,17 @@ function connect(url) {
     await sleep(250);
   }
 
+  // 可选：先点「用模板合成」
+  if (process.argv.includes('--template')) {
+    await c.send('Runtime.evaluate', { expression: "document.getElementById('btn-template').click()" });
+    await sleep(2500);
+    const tpl = await c.send('Runtime.evaluate', {
+      expression: "(function(){var a=window.CS_UI.app,b=0;for(var k in a.state.slots){if(a.state.slots[k].template)b++;}return b;})()",
+      returnByValue: true
+    });
+    console.log('模板合成槽位：' + tpl.result.result.value);
+  }
+
   // 点「下载整套主题」
   await c.send('Runtime.evaluate', { expression: "document.getElementById('btn-export-zip').click()" });
 
