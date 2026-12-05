@@ -75,22 +75,30 @@
     var allowLocalKey = env.features.localKeyStorage !== false;
     var gateway = gatewayUrl();
 
-    var cloudRow = document.querySelector('.cloud-row');
-    if (cloudRow) cloudRow.hidden = !allowCloud;
-
+    var cloudCard = D.$('#ai-enabled') ? D.$('#ai-enabled').closest('.card') : null;
     var keyField = D.$('#ai-key') ? D.$('#ai-key').closest('.field') : null;
     var baseField = D.$('#ai-base') ? D.$('#ai-base').closest('.field') : null;
     var modelField = D.$('#ai-model') ? D.$('#ai-model').closest('.field') : null;
     var enabledField = D.$('#ai-enabled') ? D.$('#ai-enabled').closest('.field') : null;
+    var save = D.$('#btn-ai-save');
+    var test = D.$('#btn-ai-test');
+    var clear = D.$('#btn-ai-clear');
+
+    if (!allowCloud) {
+      if (cloudCard) cloudCard.hidden = true;
+      return;
+    }
 
     if (!allowLocalKey) {
-      [keyField, baseField, modelField].forEach(function (f) { if (f) f.hidden = true; });
-      if (enabledField) enabledField.hidden = true;
-      var save = D.$('#btn-ai-save');
-      var test = D.$('#btn-ai-test');
-      if (save) save.hidden = true;
-      if (test) test.hidden = true;
-      setAiStatus(gateway ? '网关模式：由部署方托管凭据，无需填写 key' : '本环境未配置云端网关');
+      // 预发布/生产：前端永远不接触 key
+      [keyField, baseField, modelField, enabledField].forEach(function (f) { if (f) f.hidden = true; });
+      [save, test, clear].forEach(function (b) { if (b) b.hidden = true; });
+      if (!gateway) {
+        // 连网关都没配，这块配置对使用者毫无意义，整块藏掉
+        if (cloudCard) cloudCard.hidden = true;
+      } else {
+        setAiStatus('网关模式：由部署方托管凭据，无需填写 key');
+      }
     }
   }
 
@@ -99,19 +107,27 @@
     var env = envConfig();
     var gateway = gatewayUrl();
     var allowed = !env || env.features.cloudEnhance !== false;
+    var allowLocalKey = !env || env.features.localKeyStorage !== false;
     var btn = D.$('#btn-cloud');
     var note = D.$('#cloud-note');
-    var ready = allowed && (gateway ? true : (cfg.enabled && cfg.apiKey));
+    var row = document.querySelector('.cloud-row');
+
+    var ready = allowed && (gateway ? true : (allowLocalKey && cfg.enabled && cfg.apiKey));
+    // 既没网关、又不许前端存 key：这个能力在本环境就是不可用的，整行藏掉，不写误导文案
+    var usable = allowed && (gateway || allowLocalKey);
+
     if (btn) {
-      btn.disabled = !ready;
+      btn.disabled = true;
       btn.hidden = !allowed;
     }
+    if (row) row.hidden = !usable;
     if (note) {
       if (!allowed) note.textContent = '本环境已关闭云端增强';
       else if (gateway) note.textContent = '经部署方网关调用（前端不接触 key，仍会产生费用）';
-      else if (ready) note.textContent = '会把缩略图发给 ' + (cfg.model || '你的模型') + '（每次一张，产生费用）';
-      else note.textContent = '设置里填了 API key 才能用（会产生费用）';
+      else if (cfg.enabled && cfg.apiKey) note.textContent = '会把缩略图发给 ' + (cfg.model || '你的模型') + '（每次一张，产生费用）';
+      else note.textContent = '在本机设置里填 API key 后可启用（会产生费用）';
     }
+    if (btn && ready) btn.disabled = false;
   }
 
   function fillPrefsForm() {
