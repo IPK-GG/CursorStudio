@@ -39,6 +39,7 @@ function parseArgs(argv) {
     else if (a === '--provider') out.provider = argv[++i];
     else if (a === '--quota') out.quota = Number(argv[++i]);
     else if (a === '--host') out.host = argv[++i];
+    else if (a === '--model') out.model = argv[++i];
   }
   return out;
 }
@@ -59,7 +60,7 @@ function readKey() {
 }
 
 const API_KEY = readKey();
-const MODEL = process.env.AI_MODEL || '';
+const MODEL = args.model || process.env.AI_MODEL || '';
 const BASE = (process.env.AI_BASE_URL || '').replace(/\/+$/, '');
 const QUOTA = args.quota || Number(process.env.AI_QUOTA || 60);
 
@@ -379,7 +380,7 @@ const server = http.createServer((req, res) => {
 
 server.listen(args.port, args.host, () => {
   console.log('AI 网关：http://' + args.host + ':' + args.port);
-  console.log('  供应商：' + PROVIDER + (PROVIDER === 'mock' ? '（零成本联调，原样返回）' : '  模型：' + (MODEL || '(默认)')));
+  console.log('  供应商：' + PROVIDER + (PROVIDER === 'mock' ? '（零成本联调，原样返回）' : '  模型：' + defaultModel()));
   console.log('  key：' + (API_KEY ? '已配置' : '未配置') + '   配额：' + QUOTA + ' 次/进程');
   console.log('  静态目录：' + args.root);
 });
