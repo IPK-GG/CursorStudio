@@ -10,7 +10,7 @@
 | 开发 | `dev` | 本地写代码、调试、自测 | `node tools/serve.js` → http://127.0.0.1:8080 | 任何人 |
 | 测试 | `test` | CI 与 QA，跑全量自动化；**禁止真实计费的云端调用** | CI 构建产物 / `dist/test` | 合并到 `develop` 自动跑 CI（不发布） |
 | 预发布 | `staging` | 上线前验收（UAT），贴近线上配置，云端走网关 | GitHub Pages `/staging/` | `release/*` 合入 + 手动触发 |
-| 生产 | `prod` | 对外正式服务 | GitHub Pages 根路径 | 打 `v*` 标签 + 环境审批 |
+| 生产 | `prod` | 对外正式服务 | GitHub Pages 根路径 | 打 `v*` 标签 + **@IPK-GG 在 prod 环境审批** |
 
 ## 功能开关矩阵
 
@@ -25,6 +25,31 @@
 - 预发布/生产的 `cloudEnhance` 依赖 **网关**：`config/env.json` 的 `ai.gatewayUrl`，
   由 CI 的 environment secret `AI_GATEWAY_URL` 注入，前端永远拿不到模型 key。
 - 生产环境关闭 `selftest`：`index.html?selftest=1` 不再自检，避免对外暴露测试入口。
+
+## 审批与放行（prod）
+
+`prod` 环境已配置 **必填审批人：@IPK-GG**（允许本人审批，否则单人仓库无法发布）。
+
+流程：
+
+1. 打标签：`git tag -a vX.Y.Z -m "..." && git push origin vX.Y.Z`
+2. Deploy 工作流的 `prepare` 作业停在 `waiting`，页面上显示「Review deployments」
+3. @IPK-GG 在 Actions 页面点 **Approve and deploy**（或在 API 里 `POST /actions/runs/{id}/pending_deployments`）
+4. `deploy` → `verify` 自动继续，线上 `health.json` 的 sha 应等于该标签提交
+
+命令行审批示例（需要仓库 admin 权限的 token）：
+
+```bash
+# 查看待审批环境 id
+curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
+  "https://api.github.com/repos/IPK-GG/CursorStudio/actions/runs/<RUN_ID>/pending_deployments"
+
+# 放行（environment_ids 用上一步返回的 id，注意是 64 位整数）
+curl -s -X POST -H "Authorization: Bearer $GITHUB_TOKEN" \
+  -H "Content-Type: application/json" \
+  "https://api.github.com/repos/IPK-GG/CursorStudio/actions/runs/<RUN_ID>/pending_deployments" \
+  -d '{"environment_ids":[29664740226],"state":"approved","comment":"UAT 通过"}'
+```
 
 ## 分支模型
 

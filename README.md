@@ -191,7 +191,7 @@ docker compose up -d prod                            # 容器部署 → http://1
 
 - CI：`.github/workflows/ci.yml`（单元 / Windows 真机 / 浏览器 / 环境矩阵 四个 job）
 - 发布：`.github/workflows/deploy.yml` **只在 tag / 手动触发时**跑（develop 只跑 CI，不自动上线）；
-  Pages 单站点按 `/`(prod) `/staging/` `/test/` `/dev/` 分发，prod 走 GitHub Environment 审批门
+  Pages 单站点按 `/`(prod) `/staging/` `/test/` `/dev/` 分发；**prod 部署需 @IPK-GG 在 GitHub Environment 审批**
 - 分支与晋级：`feature/* → develop → release/* → staging → tag v* → prod`，
   规则、回滚、验收清单见 [docs/ENVIRONMENTS.md](docs/ENVIRONMENTS.md)
 
