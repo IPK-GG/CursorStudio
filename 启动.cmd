@@ -19,6 +19,9 @@ if exist ".secrets\ai.key" (
   exit /b 1
 )
 
+echo [..] 收紧密钥文件权限（只有当前用户可读）
+powershell -NoProfile -ExecutionPolicy Bypass -File "tools\secure-secrets.ps1" >nul 2>&1
+
 where node >nul 2>nul
 if errorlevel 1 (
   echo [!!] 没找到 node，请先安装 Node.js 22+

@@ -49,3 +49,8 @@ Pages 上也没有任何密钥或 AI 能力，这是有意的隔离。
 
 **已知剩余风险**：本地网关若被设成 `0.0.0.0` 且没设令牌，同网段的人可以消耗你的额度；
 Windows 下 `.secrets/ai.key` 是普通文件权限，建议只给当前用户读。
+## 本密钥与 CI 供应链（2.13.0）
+
+- `tools/secure-secrets.ps1`：把 `.secrets` 的 ACL 收紧到只有当前用户（`icacls /inheritance:r`），
+  `启动.cmd` 每次启动前都会执行；也可以手动跑一次
+- GitHub Actions 全部**钉到 commit SHA**（注释保留原版本号），防止上游 tag 被移动导致投毒

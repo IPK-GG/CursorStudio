@@ -8,6 +8,15 @@
 ### 计划中
 - 云端增强的真实联调（需要网关部署或用户自带 key）
 
+## [2.13.0] - 2026-12-06
+
+### 安全
+- **GitHub Actions 全部钉到 commit SHA**（checkout / setup-node / upload-artifact /
+  configure-pages / upload-pages-artifact / deploy-pages），注释保留版本号，防上游 tag 被移动后投毒
+- **密钥文件权限收紧**：新增 `tools/secure-secrets.ps1`，用 `icacls /inheritance:r`
+  把 `.secrets` 限制为仅当前用户可访问；`启动.cmd` 启动前自动执行
+- `run-all.ps1` 增加「本地密钥权限」验收步骤
+
 ## [2.12.0] - 2026-12-06
 
 ### 安全

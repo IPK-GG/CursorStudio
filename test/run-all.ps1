@@ -1,4 +1,4 @@
-# 一键验收 —— 引擎、真机 Windows API、安装脚本（可选浏览器）
+﻿# 一键验收 —— 引擎、真机 Windows API、安装脚本（可选浏览器）
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File test\run-all.ps1
 #   powershell -NoProfile -ExecutionPolicy Bypass -File test\run-all.ps1 -Browser
@@ -44,6 +44,14 @@ Run-Step '云端调用路径（假 fetch，不花钱）' {
 
 Run-Step '主题包可安装性（install.inf / install.ps1 结构）' {
   & $node (Join-Path $root 'test\theme.test.js')
+}
+
+Run-Step '本地密钥权限（.secrets 仅当前用户）' {
+  $script = Join-Path $root 'tools\secure-secrets.ps1'
+  if (Test-Path $script) {
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $script | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'secure-secrets 失败' }
+  }
 }
 
 Run-Step 'AI 网关（mock，不联网不花钱）' {
