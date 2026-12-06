@@ -1608,7 +1608,23 @@
    *  - 每槽位单独生成（17 次）：每个光标一个姿势 + 一段"左上留白"的提示词，最贴合
    *  - 6 个基础姿势复用（6 次）：省钱，同姿势换符号
    */
+
+  /** 需要网关信息时再探测（静态站上不会产生 404 请求） */
+  function withGatewayInfo() {
+    var base = gatewayBase();
+    if (!base) return Promise.resolve(null);
+    if (aiInfo) return Promise.resolve(aiInfo);
+    return fetch(base + '/health', { headers: gatewayHeaders() })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) { if (j && j.status === 'ok') aiInfo = j; return aiInfo; })
+      .catch(function () { return null; });
+  }
+
   function applyAIPoses(opts) {
+    return withGatewayInfo().then(function () { return applyAIPosesInner(opts); });
+  }
+
+  function applyAIPosesInner(opts) {
     var src = selectedSlot();
     var asset = assetById(src.assetId);
     if (!asset || !asset.subject) { D.toast('先在当前槽位放一张角色图'); return; }
@@ -1943,7 +1959,7 @@
     buildPalette();
     wireUpload();
     wireChrome();
-  probeGateway();
+
     wireControls();
     wirePreviewDrag();
     wireCloud();
