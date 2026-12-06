@@ -533,7 +533,7 @@
     if (cv) cv.hidden = !has;
     if (has) DRAW.paintPreview(cv, slot.master, slot.hotspot, { size: cv.clientWidth || 360 });
 
-    D.$('#stage-title').textContent = S.byId(state.selected).label + ' · ' + state.selected;
+    D.$('#stage-title').textContent = S.byId(state.selected).label;
     var asset = activeAsset();
     var sub = [];
     if (asset) sub.push(asset.name);
@@ -1736,7 +1736,8 @@
     cells.innerHTML = '';
     tasks.forEach(function (t) {
       var cell = D.el('div', { class: 'ai-cell', dataset: { id: String(t.id || t.pose) } });
-      var label = D.el('b', { text: String(t.id || t.pose) });
+      var labelText = t.id ? ((S.byId(t.id) || {}).label || t.id) : String(t.pose);
+      var label = D.el('b', { text: labelText });
       cell.appendChild(label);
       cells.appendChild(cell);
     });
@@ -1865,7 +1866,7 @@ function aiGridFinish() {
       }).then(function (pix) {
         finished++;
         aiCellUpdate(task.id || task.pose, 'done', thumbFromPixmap(pix));
-        setStatus('AI 重画中：' + finished + '/' + tasks.length + (task.id ? '：' + task.id : '：' + task.pose));
+        setStatus('AI 重画中：' + finished + '/' + tasks.length + (task.id ? '：' + ((S.byId(task.id) || {}).label || task.id) : '：' + task.pose));
         return pix;
       });
     }).then(function (results) {
@@ -1876,7 +1877,7 @@ function aiGridFinish() {
 if (r && r.error && tasks[i] && tasks[i].id) {
           var msg = String((r.error && r.error.message) || r.error);
           if (msg.indexOf('已取消') < 0 && (r.error.name || '') !== 'AbortError') {
-            pushMessage('agent', tasks[i].id + ' 失败：' + msg.slice(0, 140));
+            pushMessage('agent', ((S.byId(tasks[i].id) || {}).label || tasks[i].id) + ' 失败：' + msg.slice(0, 140));
           }
         }
       });
@@ -1946,7 +1947,7 @@ if (r && r.error && tasks[i] && tasks[i].id) {
       } else {
         setStatus('AI 重画完成：' + applied + '/' + S.ORDER.length + ' 个光标' +
           (cachedHits ? '（' + cachedHits + ' 张命中缓存，未计费）' : '') +
-          (failed.length ? '，失败：' + failed.join('、') + '（可点「只重跑失败」）' : ' · 直接导出整套主题'));
+          (failed.length ? '，失败：' + failed.map(function (id) { return (S.byId(id) || {}).label || id; }).join('、') + '（可点「只重跑失败」）' : ' · 直接导出整套主题'));
         pushMessage('agent', 'AI 换姿势完成：' + applied + ' 个槽位。不满意可以再点一次重抽。');
       }
       if (btn) { btn.disabled = false; btn.textContent = label; }
