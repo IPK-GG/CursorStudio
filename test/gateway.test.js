@@ -170,7 +170,30 @@ function startFakeProvider(port) {
     check('火山解析出图片', json.ok && /^data:image\/png;base64,QUJD$/.test(json.images[0].dataUrl),
       json.ok ? json.images[0].dataUrl.slice(0, 40) : json.error);
 
-    /* ------------------------------------- 4. 供应商报错要能透传 */
+    /* ------------------------------------- 4. 每日预算上限 */
+    const budgetDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cs-ai-budget-'));
+    const gw5 = startGateway(8798, 'dashscope', {
+      AI_API_KEY: 'test-key', AI_BASE_URL: 'http://127.0.0.1:8793',
+      AI_CACHE: '0', AI_PRICE: '0.5', AI_DAILY_BUDGET: '0.5', AI_CACHE_DIR: budgetDir
+    });
+    children.push(gw5);
+    await waitHealth(8798);
+    res = await fetch('http://127.0.0.1:8798/api/pose', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image: PNG_1PX, pose: 'hold-front' })
+    });
+    json = await res.json();
+    check('预算内第一张成功', res.ok && json.ok === true);
+    res = await fetch('http://127.0.0.1:8798/api/pose', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image: PNG_1PX, pose: 'hold-top' })
+    });
+    json = await res.json();
+    check('超出每日预算被拒', res.status === 429 && /预算/.test(json.error), json.error);
+    const h5 = await (await fetch('http://127.0.0.1:8798/health')).json();
+    check('健康检查带今日消费', h5.todaySpend === 0.5 && h5.dailyBudget === 0.5, 'spend=' + h5.todaySpend);
+
+    /* ------------------------------------- 5. 供应商报错要能透传 */
     const gw4 = startGateway(8797, 'dashscope', {
       AI_API_KEY: 'test-key', AI_BASE_URL: 'http://127.0.0.1:9', AI_RETRY: '0', AI_CACHE: '0'   // 打不通
     });

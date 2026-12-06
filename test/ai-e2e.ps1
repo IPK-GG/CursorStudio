@@ -35,7 +35,7 @@ try {
   & $node (Join-Path $root 'test\ai-flow.js') 9241 ("http://127.0.0.1:$port/")
   $code = $LASTEXITCODE
 } finally {
-  if ($proc -and -not $proc.HasExited) { & taskkill /PID $proc.Id /T /F | Out-Null }
+  if ($proc -and -not $proc.HasExited) { try { & taskkill /PID $proc.Id /T /F 2>$null | Out-Null } catch { } }
   Start-Sleep -Milliseconds 300
   Remove-Item -LiteralPath $profile -Recurse -Force -ErrorAction SilentlyContinue
   if ($gw -and -not $gw.HasExited) { Stop-Process -Id $gw.Id -Force -ErrorAction SilentlyContinue }

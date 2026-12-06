@@ -1,4 +1,4 @@
-﻿# 一键验收 —— 引擎、真机 Windows API、安装脚本（可选浏览器）
+# 一键验收 —— 引擎、真机 Windows API、安装脚本（可选浏览器）
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File test\run-all.ps1
 #   powershell -NoProfile -ExecutionPolicy Bypass -File test\run-all.ps1 -Browser
@@ -86,6 +86,12 @@ if ($Browser) {
   }
   Run-Step 'AI 换姿势端到端（mock 网关，零成本）' {
     & (Join-Path $root 'test\ai-e2e.ps1')
+  }
+  Run-Step 'AI 失败重试 + 自动导出（mock 网关）' {
+    & (Join-Path $root 'test\ai-retry-e2e.ps1')
+  }
+  Run-Step 'AI 断点续跑（刷新后恢复，mock 网关）' {
+    & (Join-Path $root 'test\ai-resume-e2e.ps1')
   }
 } else {
   Write-Host ''

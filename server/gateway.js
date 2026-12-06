@@ -67,6 +67,24 @@ const BASE = (process.env.AI_BASE_URL || '').replace(/\/+$/, '');
 const QUOTA = args.quota || Number(process.env.AI_QUOTA || 60);
 
 // 结果缓存：同一张图 + 同一个姿势 + 同一个模型，重跑不再计费
+const PRICE = Number(process.env.AI_PRICE || 0.5);
+const DAILY_BUDGET = Number(process.env.AI_DAILY_BUDGET || 0);   // 0 = 不限
+const SPEND_FILE = path.join(process.env.AI_CACHE_DIR || path.join(__dirname, '..', '.cache', 'ai'), 'spend.json');
+
+function today() { return new Date().toISOString().slice(0, 10); }
+
+function loadSpend() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(SPEND_FILE, 'utf8'));
+    if (raw && raw.date === today()) return raw;
+  } catch (e) { /* 首次或损坏 */ }
+  return { date: today(), calls: 0, spend: 0 };
+}
+
+function saveSpend(v) {
+  try { fs.mkdirSync(path.dirname(SPEND_FILE), { recursive: true }); fs.writeFileSync(SPEND_FILE, JSON.stringify(v)); } catch (e) { /* ignore */ }
+}
+
 const CACHE_ON = process.env.AI_CACHE !== '0';
 const CACHE_DIR = process.env.AI_CACHE_DIR || path.join(__dirname, '..', '.cache', 'ai');
 if (CACHE_ON) { try { fs.mkdirSync(CACHE_DIR, { recursive: true }); } catch (e) { /* ignore */ } }
@@ -383,7 +401,10 @@ const server = http.createServer((req, res) => {
       used: state.used,
       cacheHits: state.cacheHits,
       quota: QUOTA,
-      pricePerImage: Number(process.env.AI_PRICE || 0.5),
+      pricePerImage: PRICE,
+      dailyBudget: DAILY_BUDGET,
+      todaySpend: loadSpend().spend,
+      todayCalls: loadSpend().calls,
       modelLabel: defaultModel(),
       startedAt: state.startedAt,
       lastError: state.lastError
@@ -403,6 +424,14 @@ const server = http.createServer((req, res) => {
         return;
       }
       const pose = String(body.pose || 'hold-front');
+      const spend = loadSpend();
+      if (DAILY_BUDGET > 0 && spend.spend + PRICE > DAILY_BUDGET) {
+        sendJson(res, 429, {
+          ok: false,
+          error: '今日预算已用完（已花 ¥' + spend.spend.toFixed(1) + ' / 上限 ¥' + DAILY_BUDGET.toFixed(1) + '），明天再试或改 AI_DAILY_BUDGET'
+        });
+        return;
+      }
       const hint = String(body.hint || '');
       const key = CACHE_ON ? cacheKey({ image: body.image, pose: pose, hint: hint }) : '';
       const cachedFile = key ? path.join(CACHE_DIR, key + '.png') : '';
@@ -422,6 +451,9 @@ const server = http.createServer((req, res) => {
       try {
         const images = await callProvider({ image: body.image, pose, style: body.style, hint: hint });
         state.used++;
+        spend.calls++;
+        spend.spend = Math.round((spend.spend + PRICE) * 100) / 100;
+        saveSpend(spend);
         if (CACHE_ON && images[0] && images[0].dataUrl) {
           try {
             const i = images[0].dataUrl.indexOf('base64,');

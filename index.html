@@ -209,6 +209,15 @@
   <p class="lede">不填 key 也能用：本地引擎完全离线，效果已经可用。云端模型只是锦上添花。</p>
 
   <section class="card">
+    <h2>AI 生成：三条你需要知道的</h2>
+    <div class="about-list">
+      <div class="item"><span class="num">1</span><div><b>图片会发给模型供应商</b><br>点「AI 换姿势」时，你上传的图会发送到百炼（阿里云）用于生成。网关不保存原图，只把生成结果缓存到本机 <code>.cache/ai/</code>，随时可删。</div></div>
+      <div class="item"><span class="num">2</span><div><b>版权角色只建议个人使用</b><br>把动漫/游戏角色做成光标自用一般没问题，但公开分发、出售可能侵犯著作权。请只使用你有权使用的图片。</div></div>
+      <div class="item"><span class="num">3</span><div><b>会发生费用</b><br>每套 17 次调用（约 ¥8.5）。点击前会弹确认框显示预估金额；网关可设每日预算上限（<code>AI_DAILY_BUDGET</code>），超了直接拒绝。</div></div>
+    </div>
+  </section>
+
+  <section class="card">
     <h2>云端视觉模型（可选）</h2>
     <p class="hint">
       走 OpenAI 兼容接口（<code>/chat/completions</code>）。<strong>会产生费用</strong>：
