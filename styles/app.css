@@ -875,7 +875,9 @@ input[type="range"]::-moz-range-thumb {
   color: var(--ink-soft);
   line-height: 1.5;
 }
-.onboard b { color: var(--ink); }
+.onboard b { color: var(--ink); white-space: nowrap; }
+.onboard > span { flex: 1 1 260px; }
+.onboard { flex-wrap: wrap; }
 .onboard button { margin-left: auto; flex: none; }
 
 .mini-preview { display: inline-flex; gap: 6px; align-items: center; margin-left: 8px; vertical-align: middle; }
