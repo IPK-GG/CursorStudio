@@ -106,7 +106,7 @@ function defaultModel() {
   return 'mock';
 }
 
-const state = { used: 0, cacheHits: 0, startedAt: new Date().toISOString(), lastError: '' };
+const state = { used: 0, cacheHits: 0, requests: 0, failures: 0, totalMs: 0, startedAt: new Date().toISOString(), lastError: '' };
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -321,6 +321,23 @@ async function pace() {
   if (wait > 0) await sleep(wait);
   lastCallAt = Date.now();
 }
+async function moderate(image) {
+  const url = process.env.AI_MODERATION_URL;
+  if (!url) return { ok: true, skipped: true };
+  try {
+    const r = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image: image })
+    });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok && j && j.ok === false) return { ok: false, reason: j.reason || '内容审核未通过' };
+    return { ok: true };
+  } catch (e) {
+    return { ok: true, note: '审核服务不可达，已放行：' + String(e.message || e) };
+  }
+}
+
 async function callProvider(req) {
   if (PROVIDER === 'mock') return callMock(req);
   await pace();
@@ -412,6 +429,24 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (url.pathname === '/stats') {
+    sendJson(res, 200, {
+      status: 'ok',
+      provider: PROVIDER,
+      model: defaultModel(),
+      requests: state.requests,
+      successes: state.used,
+      failures: state.failures,
+      cacheHits: state.cacheHits,
+      avgMs: state.used ? Math.round(state.totalMs / state.used) : 0,
+      todaySpend: loadSpend().spend,
+      todayCalls: loadSpend().calls,
+      dailyBudget: DAILY_BUDGET,
+      moderation: process.env.AI_MODERATION_URL ? 'on' : 'off'
+    });
+    return;
+  }
+
   if (url.pathname === '/api/pose' && req.method === 'POST') {
     if (state.used >= QUOTA) {
       sendJson(res, 429, { ok: false, error: '已达本次配额上限（' + QUOTA + ' 次），重启网关或调大 --quota' });
@@ -423,7 +458,14 @@ const server = http.createServer((req, res) => {
         sendJson(res, 400, { ok: false, error: '缺少 image（需要 data:image/...;base64,...）' });
         return;
       }
+      state.requests++;
       const pose = String(body.pose || 'hold-front');
+      const mod = await moderate(body.image);
+      if (!mod.ok) {
+        state.failures++;
+        sendJson(res, 400, { ok: false, error: '内容审核未通过：' + mod.reason });
+        return;
+      }
       const spend = loadSpend();
       if (DAILY_BUDGET > 0 && spend.spend + PRICE > DAILY_BUDGET) {
         sendJson(res, 429, {
@@ -451,6 +493,7 @@ const server = http.createServer((req, res) => {
       try {
         const images = await callProvider({ image: body.image, pose, style: body.style, hint: hint });
         state.used++;
+        state.totalMs += Date.now() - started;
         spend.calls++;
         spend.spend = Math.round((spend.spend + PRICE) * 100) / 100;
         saveSpend(spend);
