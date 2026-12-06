@@ -1544,10 +1544,17 @@
 
   var aiInfo = null;
 
+  /** 请求头：带上可选的网关令牌 */
+  function gatewayHeaders() {
+    var h = { 'Content-Type': 'application/json' };
+    var tk = SET && SET.gatewayToken ? SET.gatewayToken() : '';
+    if (tk) h['X-Gateway-Token'] = tk;
+    return h;
+  }
   function probeGateway() {
     var base = gatewayBase();
     if (!base) return;
-    fetch(base + '/health').then(function (r) { return r.json(); }).then(function (j) {
+    fetch(base + '/health', { headers: gatewayHeaders() }).then(function (r) { return r.json(); }).then(function (j) {
       if (!j || j.status !== 'ok') return;
       aiInfo = j;
       var btn = D.$('#btn-ai-pose');
@@ -1673,7 +1680,7 @@
       }
       return fetch(base + '/api/pose', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: gatewayHeaders(),
         body: JSON.stringify({ image: image, pose: task.pose, hint: task.hint })
       }).then(function (r) {
         return r.json().then(function (j) {

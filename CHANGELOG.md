@@ -8,6 +8,21 @@
 ### 计划中
 - 云端增强的真实联调（需要网关部署或用户自带 key）
 
+## [2.12.0] - 2026-12-06
+
+### 安全
+- **修复：网关把整个仓库目录当静态资源**（`/.secrets/ai.key` 可被直接下载）
+  → 现在 `.secrets`、`.git`、`.cache`、`test/out`、`dist`、`config/env.json` 一律 403
+- **修复：CORS 全开**（任意网站可调用你本机的网关、消耗额度）
+  → 改为只对同源 / `file://` / `AI_ALLOWED_ORIGINS` 白名单返回 CORS 头
+- **修复：路径穿越前缀绕过** → 改用 `path.relative` 判断，编码穿越同样拦截
+- 新增可选令牌 `AI_GATEWAY_TOKEN`：`/api/*` 与 `/stats` 需带 `X-Gateway-Token`，前端设置页可填
+- 新增每 IP 限速（默认 60 次/分钟，`AI_RATE_LIMIT`）
+- 静态响应补 `X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`
+
+### 测试
+- 网关测试 33 项（新增 7 项安全断言：令牌、`.secrets`/`.git`/测试产物隔离、跨站 CORS 拒绝）
+
 ## [2.11.0] - 2026-12-06
 
 ### 新增

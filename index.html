@@ -276,6 +276,11 @@
       <span class="help">本地用 node server/gateway.js 启动后填那个地址；留空则用当前站点同源。file:// 打开时必须填。</span>
     </div>
     <div class="field">
+      <label for="pref-token">网关访问令牌（可选）</label>
+      <input id="pref-token" type="password" placeholder="AI_GATEWAY_TOKEN 的值" autocomplete="off">
+      <span class="help">网关设置了 AI_GATEWAY_TOKEN 时，这里要填一样的值；只存在本机浏览器。</span>
+    </div>
+    <div class="field">
       <label class="switch"><input type="checkbox" id="pref-ai-perslot"><span class="track"></span>AI：每个槽位单独生成（17 次调用，更贴合）</label>
     </div>
     <div class="field">

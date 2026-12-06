@@ -14,6 +14,7 @@
     limit: 1024,
     autobindMode: 'all',
     gatewayUrl: '',
+    gatewayToken: '',
     aiPerSlot: true,
     autoExport: true,
     animate: true
@@ -141,6 +142,7 @@
     D.$('#pref-limit').value = String(prefs.limit);
     if (D.$('#pref-autobind-mode')) D.$('#pref-autobind-mode').value = prefs.autobindMode || 'all';
     if (D.$('#pref-gateway')) D.$('#pref-gateway').value = prefs.gatewayUrl || '';
+    if (D.$('#pref-token')) D.$('#pref-token').value = prefs.gatewayToken || '';
     if (D.$('#pref-ai-perslot')) D.$('#pref-ai-perslot').checked = prefs.aiPerSlot !== false;
     if (D.$('#pref-autoexport')) D.$('#pref-autoexport').checked = prefs.autoExport !== false;
     D.$('#pref-animate').checked = !!prefs.animate;
@@ -215,6 +217,15 @@
       });
     }
 
+    var tokenInput = D.$('#pref-token');
+    if (tokenInput) {
+      tokenInput.addEventListener('change', function () {
+        prefs.gatewayToken = tokenInput.value.trim();
+        savePrefs();
+        D.toast(prefs.gatewayToken ? '网关令牌已保存（仅本机）' : '已清除网关令牌');
+      });
+    }
+
     var perSlot = D.$('#pref-ai-perslot');
     if (perSlot) {
       perSlot.addEventListener('change', function () {
@@ -257,6 +268,7 @@
   window.CS_UI.settings = {
     prefs: prefs,
     gatewayUrl: function () { return prefs.gatewayUrl || ''; },
+    gatewayToken: function () { return prefs.gatewayToken || ''; },
     wire: wire,
     fillPrefsForm: fillPrefsForm,
     fillAiForm: fillAiForm,

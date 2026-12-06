@@ -85,6 +85,19 @@ function saveSpend(v) {
   try { fs.mkdirSync(path.dirname(SPEND_FILE), { recursive: true }); fs.writeFileSync(SPEND_FILE, JSON.stringify(v)); } catch (e) { /* ignore */ }
 }
 
+const GATEWAY_TOKEN = process.env.AI_GATEWAY_TOKEN || '';
+const RATE_LIMIT = Number(process.env.AI_RATE_LIMIT || 60);   // 每分钟每 IP 请求数
+const rate = new Map();
+
+function rateOk(ip) {
+  const now = Date.now();
+  const rec = rate.get(ip) || { start: now, n: 0 };
+  if (now - rec.start > 60000) { rec.start = now; rec.n = 0; }
+  rec.n++;
+  rate.set(ip, rec);
+  return rec.n <= RATE_LIMIT;
+}
+
 const CACHE_ON = process.env.AI_CACHE !== '0';
 const CACHE_DIR = process.env.AI_CACHE_DIR || path.join(__dirname, '..', '.cache', 'ai');
 if (CACHE_ON) { try { fs.mkdirSync(CACHE_DIR, { recursive: true }); } catch (e) { /* ignore */ } }
@@ -355,12 +368,36 @@ async function callProviderInner(req) {
 
 /* ------------------------------------------------------------------ HTTP */
 
+const ALLOWED_ORIGINS = (process.env.AI_ALLOWED_ORIGINS || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+
+function originAllowed(req) {
+  const origin = req.headers.origin;
+  if (!origin) return false;                 // 非浏览器（curl/node）不需要 CORS
+  if (origin === 'null') return true;        // file:// 打开页面
+  try {
+    const o = new URL(origin);
+    if (o.host === req.headers.host) return true;   // 同源
+    if (ALLOWED_ORIGINS.indexOf(origin) >= 0) return true;
+  } catch (e) { /* 非法 origin */ }
+  return false;
+}
+
+function corsHeaders(req) {
+  if (!originAllowed(req)) return {};
+  return {
+    'Access-Control-Allow-Origin': req.headers.origin,
+    'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type,X-Gateway-Token',
+    'Access-Control-Max-Age': '600',
+    'Vary': 'Origin'
+  };
+}
+
 function sendJson(res, status, obj, extraHeaders) {
   const body = Buffer.from(JSON.stringify(obj), 'utf8');
   res.writeHead(status, Object.assign({
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': body.length,
-    'Access-Control-Allow-Origin': '*',
     'Cache-Control': 'no-store'
   }, extraHeaders || {}));
   res.end(body);
@@ -384,14 +421,26 @@ function readBody(req, limit) {
 }
 
 function serveStatic(res, root, urlPath) {
-  const clean = decodeURIComponent(urlPath.split('?')[0]);
-  let file = path.join(root, clean === '/' ? 'index.html' : clean);
-  if (!file.startsWith(root)) { res.writeHead(403).end('forbidden'); return; }
+  let clean;
+  try { clean = decodeURIComponent(urlPath.split('?')[0]); } catch (e) { res.writeHead(400).end('bad path'); return; }
+  if (clean.indexOf('\0') >= 0) { res.writeHead(400).end('bad path'); return; }
+  let file = path.resolve(root, '.' + (clean === '/' ? '/index.html' : clean));
+  const rel = path.relative(root, file);
+  if (rel.startsWith('..') || path.isAbsolute(rel)) { res.writeHead(403).end('forbidden'); return; }
+  // 点开头的一律不对外：.secrets（key）、.git、.cache（生成图/消费记录）
+  const segs = rel.split(path.sep);
+  if (segs.some(function (x) { return x.charAt(0) === '.'; })) { res.writeHead(403).end('forbidden'); return; }
+  // 测试产物、构建产物、本地配置也不对外
+  if (/^(node_modules|test[\\/]out|dist[\\/])/i.test(rel) || rel === path.join('config', 'env.json')) {
+    res.writeHead(403).end('forbidden');
+    return;
+  }
   if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, 'index.html');
   if (!fs.existsSync(file)) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('404 ' + clean); return; }
   res.writeHead(200, {
     'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
-    'Cache-Control': path.extname(file) === '.html' ? 'no-store' : 'public, max-age=60'
+    'Cache-Control': path.extname(file) === '.html' ? 'no-store' : 'public, max-age=60',
+    'X-Content-Type-Options': 'nosniff'
   });
   fs.createReadStream(file).pipe(res);
 }
@@ -399,12 +448,14 @@ function serveStatic(res, root, urlPath) {
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://' + (req.headers.host || 'localhost'));
 
+  // 统一的 CORS 头（只对同源 / file:// / 白名单生效）
+  const cors = corsHeaders(req);
+  Object.keys(cors).forEach(function (k) { res.setHeader(k, cors[k]); });
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+
   if (req.method === 'OPTIONS') {
-    res.writeHead(204, {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type'
-    });
+    res.writeHead(204);
     res.end();
     return;
   }
@@ -427,6 +478,18 @@ const server = http.createServer((req, res) => {
       lastError: state.lastError
     });
     return;
+  }
+
+  if (url.pathname.indexOf('/api/') === 0 || url.pathname === '/stats') {
+    if (GATEWAY_TOKEN && req.headers['x-gateway-token'] !== GATEWAY_TOKEN) {
+      sendJson(res, 401, { ok: false, error: '缺少或错误的 X-Gateway-Token' });
+      return;
+    }
+    const ip = (req.socket && req.socket.remoteAddress) || 'unknown';
+    if (!rateOk(ip)) {
+      sendJson(res, 429, { ok: false, error: '请求过于频繁（每分钟 ' + RATE_LIMIT + ' 次）' });
+      return;
+    }
   }
 
   if (url.pathname === '/stats') {

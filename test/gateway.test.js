@@ -95,7 +95,8 @@ function startFakeProvider(port) {
     check('mock 调用成功', res.ok && json.ok === true);
     check('mock 原样返回', json.images[0].dataUrl === PNG_1PX);
     check('带上 pose 与耗时', json.pose === 'hold-front' && typeof json.ms === 'number');
-    check('CORS 头存在', res.headers.get('access-control-allow-origin') === '*');
+    res = await fetch('http://127.0.0.1:8791/health', { headers: { Origin: 'http://127.0.0.1:8791' } });
+    check('同源请求有 CORS 头', res.headers.get('access-control-allow-origin') === 'http://127.0.0.1:8791');
 
     res = await fetch('http://127.0.0.1:8791/api/pose', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -205,6 +206,41 @@ function startFakeProvider(port) {
     });
     json = await res.json();
     check('供应商不可达时返回 502 且带原因', res.status === 502 && json.ok === false && !!json.error, json.error);
+    /* ------------------------------------- 6. 安全：令牌 / 静态隔离 / CORS */
+    const secDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cs-ai-sec-'));
+    const gw6 = startGateway(8800, 'mock', {
+      AI_SKIP_KEY_FILE: '1', AI_CACHE: '0', AI_CACHE_DIR: secDir, AI_GATEWAY_TOKEN: 'tok-123'
+    });
+    children.push(gw6);
+    await waitHealth(8800);
+
+    res = await fetch('http://127.0.0.1:8800/api/pose', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image: PNG_1PX, pose: 'hold-front' })
+    });
+    check('安全：无令牌被拒', res.status === 401, String(res.status));
+
+    res = await fetch('http://127.0.0.1:8800/api/pose', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Gateway-Token': 'tok-123' },
+      body: JSON.stringify({ image: PNG_1PX, pose: 'hold-front' })
+    });
+    check('安全：带正确令牌可调用', res.ok, String(res.status));
+
+    res = await fetch('http://127.0.0.1:8800/.secrets/ai.key');
+    check('安全：.secrets 不可访问', res.status === 403, String(res.status));
+    res = await fetch('http://127.0.0.1:8800/.git/config');
+    check('安全：.git 不可访问', res.status === 403, String(res.status));
+    res = await fetch('http://127.0.0.1:8800/test/out/ai-v2-arrow.png');
+    check('安全：测试产物不可访问', res.status === 403, String(res.status));
+
+    res = await fetch('http://127.0.0.1:8800/health', { headers: { Origin: 'http://evil.example' } });
+    check('安全：跨站 Origin 不给 CORS', !res.headers.get('access-control-allow-origin'),
+      String(res.headers.get('access-control-allow-origin')));
+    res = await fetch('http://127.0.0.1:8800/health', { headers: { Origin: 'http://127.0.0.1:8800' } });
+    check('安全：同源 Origin 给 CORS', res.headers.get('access-control-allow-origin') === 'http://127.0.0.1:8800',
+      String(res.headers.get('access-control-allow-origin')));
+
   } finally {
     children.forEach((c) => { try { c.kill('SIGKILL'); } catch (e) { /* ignore */ } });
     if (fake) fake.server.close();
