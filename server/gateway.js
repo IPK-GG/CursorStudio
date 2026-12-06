@@ -171,6 +171,8 @@ function b64Of(dataUrl) {
 }
 
 async function callMock(req) {
+  const delay = Number(process.env.AI_MOCK_DELAY_MS || 0);
+  if (delay > 0) await new Promise(function (r) { setTimeout(r, delay); });
   // 原样返回（可选染色），用于零成本联调
   return [{ mime: mimeOf(req.image), dataUrl: req.image }];
 }

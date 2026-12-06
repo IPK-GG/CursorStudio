@@ -120,6 +120,16 @@
 
       <div class="sizes" id="sizes"></div>
 
+      <div class="ai-grid" id="ai-grid" hidden>
+        <div class="ai-grid-head">
+          <b>AI 生成进度</b>
+          <span class="meta" id="ai-grid-count">0/17</span>
+          <button class="btn tiny danger" id="btn-ai-cancel" type="button" hidden>取消</button>
+          <button class="btn tiny" id="btn-ai-grid-close" type="button" hidden>关闭</button>
+        </div>
+        <div class="ai-cells" id="ai-cells"></div>
+      </div>
+
       <div class="frames-panel" id="frames-panel" hidden>
         <div class="frames-head">
           <div class="frames-title">动画帧 <span class="meta" id="frame-count">0</span></div>

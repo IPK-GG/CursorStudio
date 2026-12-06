@@ -1713,6 +1713,63 @@
     return withGatewayInfo().then(function () { return applyAIPosesInner(opts); });
   }
 
+
+  /* ------------------------------------------------ AI 17 宫格进度 */
+
+  var aiAbort = null;
+
+  function thumbFromPixmap(pix, size) {
+    var s = size || 56;
+    var c = document.createElement('canvas');
+    c.width = c.height = s;
+    var g = c.getContext('2d');
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(DRAW.toCanvas(pix), 0, 0, s, s);
+    return c.toDataURL('image/png');
+  }
+
+  function aiGridShow(tasks) {
+    var grid = D.$('#ai-grid');
+    var cells = D.$('#ai-cells');
+    if (!grid || !cells) return;
+    grid.hidden = false;
+    cells.innerHTML = '';
+    tasks.forEach(function (t) {
+      var cell = D.el('div', { class: 'ai-cell', dataset: { id: String(t.id || t.pose) } });
+      var label = D.el('b', { text: String(t.id || t.pose) });
+      cell.appendChild(label);
+      cells.appendChild(cell);
+    });
+    D.$('#ai-grid-count').textContent = '0/' + tasks.length;
+    D.$('#btn-ai-cancel').hidden = false;
+    D.$('#btn-ai-grid-close').hidden = true;
+  }
+
+  function aiCellUpdate(id, state, thumbUrl) {
+    var cells = D.$('#ai-cells');
+    if (!cells) return;
+    var cell = cells.querySelector('.ai-cell[data-id="' + id + '"]');
+    if (!cell) return;
+    cell.className = 'ai-cell ' + state;
+    if (thumbUrl) cell.style.backgroundImage = 'url(' + thumbUrl + ')';
+    var done = cells.querySelectorAll('.ai-cell.done, .ai-cell.failed').length;
+    D.$('#ai-grid-count').textContent = done + '/' + cells.children.length;
+  }
+
+function aiGridFinish() {
+    if (D.$('#btn-ai-cancel')) D.$('#btn-ai-cancel').hidden = true;
+    if (D.$('#btn-ai-grid-close')) D.$('#btn-ai-grid-close').hidden = false;
+  }
+
+  function aiCancel() {
+    if (!aiAbort) return;
+    aiAbort.stop = true;
+    aiAbort.controllers.forEach(function (c) { try { c.abort(); } catch (e) { /* ignore */ } });
+    setStatus('已取消：已完成的会保留，未开始的不会继续（也不计费）');
+    D.toast('已取消生成');
+    aiGridFinish();
+  }
+
   function applyAIPosesInner(opts) {
     var src = selectedSlot();
     var asset = assetById(src.assetId);
@@ -1756,12 +1813,16 @@
         .map(function (pose) { return { pose: pose }; });
     }
 
+    aiGridShow(tasks);
+    aiAbort = { stop: false, controllers: [] };
     var finished = 0;
     var cachedHits = 0;
     setStatus('AI 重画中：0/' + tasks.length + '（会消耗 API 额度）…');
 
     var parallel = Math.max(1, Math.min(4, Number(SET.prefs.aiConcurrency || 1)));
     return runLimited(tasks, parallel, function (task, idx) {
+      if (aiAbort && aiAbort.stop) return Promise.reject(new Error('已取消'));
+      aiCellUpdate(task.id || task.pose, 'running');
       // 离线重放：window.__AI_LOCAL__ = [url...] 时跳过 API，用已生成的图调合成
       var localUrls = (typeof window !== 'undefined' && window.__AI_LOCAL__) ? window.__AI_LOCAL__ : null;
       if (localUrls && localUrls.length) {
@@ -1786,7 +1847,8 @@
       return fetch(base + '/api/pose', {
         method: 'POST',
         headers: gatewayHeaders(),
-        body: JSON.stringify({ image: image, pose: task.pose, hint: task.hint })
+        body: JSON.stringify({ image: image, pose: task.pose, hint: task.hint }),
+        signal: (function () { try { var ac = new AbortController(); if (aiAbort) aiAbort.controllers.push(ac); return ac.signal; } catch (e) { return undefined; } })()
       }).then(function (r) {
         return r.json().then(function (j) {
           if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
@@ -1802,6 +1864,7 @@
         });
       }).then(function (pix) {
         finished++;
+        aiCellUpdate(task.id || task.pose, 'done', thumbFromPixmap(pix));
         setStatus('AI 重画中：' + finished + '/' + tasks.length + (task.id ? '：' + task.id : '：' + task.pose));
         return pix;
       });
@@ -1810,8 +1873,11 @@
       var failed = [];
 
       results.forEach(function (r, i) {
-        if (r && r.error && tasks[i] && tasks[i].id) {
-          pushMessage('agent', tasks[i].id + ' 失败：' + String((r.error && r.error.message) || r.error).slice(0, 140));
+if (r && r.error && tasks[i] && tasks[i].id) {
+          var msg = String((r.error && r.error.message) || r.error);
+          if (msg.indexOf('已取消') < 0 && (r.error.name || '') !== 'AbortError') {
+            pushMessage('agent', tasks[i].id + ' 失败：' + msg.slice(0, 140));
+          }
         }
       });
 
@@ -1868,13 +1934,21 @@
       state.frameIndex = 0;
       applyMaster(state.slots.Arrow);
       renderSlots(); renderAssets(); renderPreview(); renderSizes(); renderControls(); renderFacts();
-      state.aiFailed = failed.slice();
+      var wasCancelled = !!(aiAbort && aiAbort.stop);
+      aiGridFinish();
+      if (aiAbort) { aiAbort.stop = true; aiAbort = null; }
+      state.aiFailed = wasCancelled ? [] : failed.slice();
       saveGeneration(imageHash(asset.pixmap));
       updateAiRetryButton();
-      setStatus('AI 重画完成：' + applied + '/' + S.ORDER.length + ' 个光标' +
-        (cachedHits ? '（' + cachedHits + ' 张命中缓存，未计费）' : '') +
-        (failed.length ? '，失败：' + failed.join('、') + '（可点「只重跑失败」）' : ' · 直接导出整套主题'));
-      pushMessage('agent', 'AI 换姿势完成：' + applied + ' 个槽位。不满意可以再点一次重抽。');
+      if (wasCancelled) {
+        setStatus('已取消：已完成 ' + applied + '/' + S.ORDER.length + ' 个（已完成的保留，未开始的不计费）');
+        pushMessage('agent', '已取消生成，已完成的 ' + applied + ' 个光标保留。');
+      } else {
+        setStatus('AI 重画完成：' + applied + '/' + S.ORDER.length + ' 个光标' +
+          (cachedHits ? '（' + cachedHits + ' 张命中缓存，未计费）' : '') +
+          (failed.length ? '，失败：' + failed.join('、') + '（可点「只重跑失败」）' : ' · 直接导出整套主题'));
+        pushMessage('agent', 'AI 换姿势完成：' + applied + ' 个槽位。不满意可以再点一次重抽。');
+      }
       if (btn) { btn.disabled = false; btn.textContent = label; }
 
       var skipExport = (typeof window !== 'undefined' && window.__AI_NO_AUTOEXPORT__);
@@ -1964,6 +2038,13 @@
     D.$('#btn-fill-all').addEventListener('click', fillAllSlots);
     D.$('#btn-template').addEventListener('click', applyTemplate);
     D.$('#btn-ai-pose').addEventListener('click', applyAIPoses);
+
+    if (D.$('#btn-ai-cancel')) {
+      D.$('#btn-ai-cancel').addEventListener('click', aiCancel);
+    }
+    if (D.$('#btn-ai-grid-close')) {
+      D.$('#btn-ai-grid-close').addEventListener('click', function () { D.$('#ai-grid').hidden = true; });
+    }
 
     if (D.$('#btn-demo')) {
       D.$('#btn-demo').addEventListener('click', function () { loadDemoCharacter(); });
