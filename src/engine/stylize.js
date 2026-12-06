@@ -52,6 +52,23 @@
       shadow: { on: false, dx: 0, dy: 0, blur: 0, alpha: 0 },
       plate: { on: true, radius: 0.24, color: [255, 255, 255], alpha: 0.92 },
       mono: { on: true, color: [28, 28, 34] },
+    },
+    sticker: {
+      label: '贴纸',
+      fill: 0.94,
+      outline: { on: true, width: 6, color: [255, 255, 255] },
+      shadow: { on: true, dx: 0, dy: 3, blur: 5, alpha: 0.35 },
+      plate: { on: false, radius: 0.22, color: [255, 255, 255], alpha: 1 },
+      mono: { on: false, color: [0, 0, 0] },
+      pixel: 0
+    },
+    cartoon: {
+      label: '卡通',
+      fill: 0.90,
+      outline: { on: true, width: 4, color: [22, 22, 30] },
+      shadow: { on: true, dx: 0, dy: 2, blur: 3, alpha: 0.30 },
+      plate: { on: false, radius: 0.22, color: [255, 255, 255], alpha: 1 },
+      mono: { on: false, color: [0, 0, 0] },
       pixel: 0
     }
   };

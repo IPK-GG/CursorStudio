@@ -855,3 +855,9 @@ input[type="range"]::-moz-range-thumb {
   .slots { grid-template-columns: repeat(4, 1fr); }
   .sizes { flex-wrap: wrap; }
 }
+.lang-toggle {
+  margin-left: 6px;
+  font-size: 12px;
+  padding: 5px 10px;
+  min-width: 40px;
+}

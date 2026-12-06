@@ -213,6 +213,8 @@ function px(p, x, y) {
   const pix = ST.render({ pixmap: img, mask: mask }, pixStyle);
   const a = px(pix.pixmap, 200, 256), b = px(pix.pixmap, 201, 256);
   check('风格：像素化后相邻像素同色', a[0] === b[0] && a[1] === b[1], a.join(',') + ' vs ' + b.join(','));
+check('新增贴纸/卡通预设', !!ST.PRESETS.sticker && !!ST.PRESETS.cartoon);
+check('贴纸预设描边更粗', ST.preset('sticker').outline.width > ST.preset('flat').outline.width);
 })();
 
 /* ------------------------------------------------------------ 6. 热点 */
