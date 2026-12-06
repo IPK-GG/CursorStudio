@@ -121,7 +121,8 @@
     var note = D.$('#cloud-note');
     var row = document.querySelector('.cloud-row');
 
-    var ready = allowed && (gateway ? true : (allowLocalKey && cfg.enabled && cfg.apiKey));
+    var sameOrigin = /^https?:$/.test(location.protocol) && !gateway;
+    var ready = allowed && (gateway || sameOrigin || (allowLocalKey && cfg.enabled && cfg.apiKey));
     // 既没网关、又不许前端存 key：这个能力在本环境就是不可用的，整行藏掉，不写误导文案
     var usable = allowed && (gateway || allowLocalKey);
 

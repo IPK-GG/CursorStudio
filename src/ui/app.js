@@ -1083,13 +1083,36 @@
         D.toast('本环境已关闭云端增强');
         return;
       }
-      if (!cfg.gatewayUrl && (!cfg.enabled || !cfg.apiKey)) { D.toast('先在设置里填 API key'); return; }
+      var base = gatewayBase();
+      if (!cfg.gatewayUrl && !base && (!cfg.enabled || !cfg.apiKey)) { D.toast('先在设置里填 API key'); return; }
 
       btn.disabled = true;
       btn.textContent = '请求中…';
       pushMessage('agent', '正在问云端模型（会产生一次调用费用）…');
 
-      AI.analyzeImage(asset.pixmap, cfg, DRAW.toDataUrl).then(function (res) {
+      // 有网关就走 /api/analyze（同一个 key），否则回退到前端直连
+      var work = base
+        ? fetch(base + '/api/analyze', {
+            method: 'POST',
+            headers: gatewayHeaders(),
+            body: JSON.stringify({ image: subjectPng(asset) })
+          }).then(function (r) {
+            return r.json().then(function (j) {
+              if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+              return {
+                ok: true,
+                style: j.result.style,
+                removeBackground: j.result.removeBackground,
+                hotspot: j.result.hotspot,
+                notes: j.result.note,
+                elapsedMs: j.ms || 0,
+                cached: !!j.cached
+              };
+            });
+          }).catch(function (e) { return { ok: false, error: e.message }; })
+        : AI.analyzeImage(asset.pixmap, cfg, DRAW.toDataUrl);
+
+      work.then(function (res) {
         btn.textContent = '云端增强';
         btn.disabled = false;
         if (!res.ok) {
@@ -1116,7 +1139,7 @@
         }
         renderSlots(); renderPreview(); renderSizes(); renderControls(); renderFacts();
         pushMessage('agent', '云端建议：' + (res.notes || '已套用它的风格判断') +
-          '（耗时 ' + (res.elapsedMs / 1000).toFixed(1) + 's）');
+          '（' + (res.cached ? '命中缓存，未计费' : '耗时 ' + (res.elapsedMs / 1000).toFixed(1) + 's') + '）');
         D.toast('已套用云端建议');
       });
     });

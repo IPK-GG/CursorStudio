@@ -206,7 +206,26 @@ function startFakeProvider(port) {
     });
     json = await res.json();
     check('供应商不可达时返回 502 且带原因', res.status === 502 && json.ok === false && !!json.error, json.error);
-    /* ------------------------------------- 6. 安全：令牌 / 静态隔离 / CORS */
+    /* ------------------------------------- 6. 视觉分析 /api/analyze */
+    const visionDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cs-ai-vision-'));
+    const gw7 = startGateway(8799, 'mock', { AI_SKIP_KEY_FILE: '1', AI_CACHE_DIR: visionDir });
+    children.push(gw7);
+    await waitHealth(8799);
+    res = await fetch('http://127.0.0.1:8799/api/analyze', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image: PNG_1PX })
+    });
+    json = await res.json();
+    check('视觉分析：返回风格建议', res.ok && json.ok && json.result && json.result.style === 'pixel',
+      JSON.stringify(json).slice(0, 140));
+    res = await fetch('http://127.0.0.1:8799/api/analyze', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image: PNG_1PX })
+    });
+    json = await res.json();
+    check('视觉分析：命中缓存', json.cached === true, String(json.cached));
+
+    /* ------------------------------------- 7. 安全：令牌 / 静态隔离 / CORS */
     const secDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cs-ai-sec-'));
     const gw6 = startGateway(8800, 'mock', {
       AI_SKIP_KEY_FILE: '1', AI_CACHE: '0', AI_CACHE_DIR: secDir, AI_GATEWAY_TOKEN: 'tok-123'
