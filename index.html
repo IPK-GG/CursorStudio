@@ -41,9 +41,18 @@
         <span class="meta" id="asset-count">0 张</span>
       </div>
 
+      <div class="onboard" id="onboard" hidden>
+        <b>三步做出整套光标</b>
+        <span>① 传一张<b>全身</b>角色图　② 选风格（或让 AI 换姿势）　③ 导出 zip → 安装</span>
+        <button class="btn btn-ghost" id="btn-onboard-close" type="button">知道了</button>
+      </div>
+
       <div class="drop" id="drop" tabindex="0" role="button" aria-label="上传图片">
         <strong>把图片拖进来，或点这里选</strong>
         <span>PNG / JPG / WebP / GIF / BMP / AVIF，也可以直接 <span class="kbd">Ctrl</span>+<span class="kbd">V</span> 粘贴</span>
+      </div>
+      <div class="row" style="margin: 10px 14px 0">
+        <button class="btn btn-ghost" id="btn-demo" type="button">试试示例角色（全身）</button>
       </div>
       <input type="file" id="file-input" accept="image/*" multiple hidden>
 
@@ -91,6 +100,7 @@
         <div>
           <div class="title" id="stage-title">正常选择 · Arrow</div>
           <div class="sub" id="stage-sub">还没有素材</div>
+          <span class="mini-preview" id="mini-preview" title="真实 32px 大小"></span>
         </div>
         <div class="row">
           <button class="btn tiny" id="btn-hotspot-center">热点居中</button>
@@ -285,6 +295,7 @@
     </div>
     <div class="field">
       <label class="switch"><input type="checkbox" id="pref-autoexport"><span class="track"></span>生成完成后自动下载主题包</label>
+      <label class="switch"><input type="checkbox" id="pref-strictfigure"><span class="track"></span>严格要求全身图（半身/头像会被拦截）</label>
     </div>
     <div class="field">
       <label class="switch"><input type="checkbox" id="pref-animate"><span class="track"></span>多帧时自动播放预览</label>
@@ -349,6 +360,7 @@
 <script src="src/engine/stylize.js"></script>
 <script src="src/engine/hotspot.js"></script>
 <script src="src/engine/slots.js"></script>
+<script src="src/engine/figure.js"></script>
 <script src="src/engine/glyphs.js"></script>
 <script src="src/engine/theme.js"></script>
 <script src="src/engine/agent.js"></script>

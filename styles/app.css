@@ -861,3 +861,27 @@ input[type="range"]::-moz-range-thumb {
   padding: 5px 10px;
   min-width: 40px;
 }
+
+.onboard {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 14px 12px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: rgba(240, 161, 42, .12);
+  border: 1px solid rgba(240, 161, 42, .35);
+  font-size: 12px;
+  color: var(--ink-soft);
+  line-height: 1.5;
+}
+.onboard b { color: var(--ink); }
+.onboard button { margin-left: auto; flex: none; }
+
+.mini-preview { display: inline-flex; gap: 6px; align-items: center; margin-left: 8px; vertical-align: middle; }
+.mini-preview i {
+  width: 32px; height: 32px; border-radius: 6px; display: inline-block;
+  background-position: center; background-size: 32px 32px; background-repeat: no-repeat;
+}
+.mini-preview .light { background-color: #f6f4ef; border: 1px solid #e4dfd4; }
+.mini-preview .dark { background-color: #1a1a20; border: 1px solid #33333d; }

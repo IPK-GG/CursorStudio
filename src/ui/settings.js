@@ -17,6 +17,7 @@
     gatewayToken: '',
     aiPerSlot: true,
     autoExport: true,
+    strictFullBody: true,
     animate: true
   };
 
@@ -145,6 +146,7 @@
     if (D.$('#pref-token')) D.$('#pref-token').value = prefs.gatewayToken || '';
     if (D.$('#pref-ai-perslot')) D.$('#pref-ai-perslot').checked = prefs.aiPerSlot !== false;
     if (D.$('#pref-autoexport')) D.$('#pref-autoexport').checked = prefs.autoExport !== false;
+    if (D.$('#pref-strictfigure')) D.$('#pref-strictfigure').checked = prefs.strictFullBody !== false;
     D.$('#pref-animate').checked = !!prefs.animate;
   }
 
@@ -241,6 +243,15 @@
         prefs.autoExport = autoExport.checked;
         savePrefs();
         D.toast(prefs.autoExport ? '生成完成后会自动下载主题包' : '生成后需手动点导出');
+      });
+    }
+
+    var strictFig = D.$('#pref-strictfigure');
+    if (strictFig) {
+      strictFig.addEventListener('change', function () {
+        prefs.strictFullBody = strictFig.checked;
+        savePrefs();
+        D.toast(prefs.strictFullBody ? '已开启：只接受全身图' : '已关闭全身校验');
       });
     }
 

@@ -113,6 +113,56 @@
     return DRAW.toCanvas(small).toDataURL('image/png');
   }
 
+
+  /** 画一个示例全身角色（不依赖外部图片，file:// 也可用） */
+  function drawDemoCharacter() {
+    var c = document.createElement('canvas');
+    c.width = c.height = 512;
+    var g = c.getContext('2d');
+    function rr(x, y, w, h, r) {
+      g.beginPath();
+      g.moveTo(x + r, y);
+      g.arcTo(x + w, y, x + w, y + h, r);
+      g.arcTo(x + w, y + h, x, y + h, r);
+      g.arcTo(x, y + h, x, y, r);
+      g.arcTo(x, y, x + w, y, r);
+      g.closePath();
+      g.fill();
+    }
+    var body = '#3a5c8c', dark = '#20304e', skin = '#ffe0ba', hair = '#282834';
+    g.fillStyle = dark;
+    rr(196, 372, 50, 98, 18); rr(266, 372, 50, 98, 18);
+    g.beginPath(); g.ellipse(221, 472, 37, 20, 0, 0, Math.PI * 2); g.fill();
+    g.beginPath(); g.ellipse(291, 472, 37, 20, 0, 0, Math.PI * 2); g.fill();
+    g.fillStyle = body;
+    rr(176, 232, 160, 160, 44);
+    rr(132, 246, 58, 104, 26); rr(322, 246, 58, 104, 26);
+    g.fillStyle = skin;
+    g.beginPath(); g.ellipse(157, 361, 33, 31, 0, 0, Math.PI * 2); g.fill();
+    g.beginPath(); g.ellipse(355, 361, 33, 31, 0, 0, Math.PI * 2); g.fill();
+    g.beginPath(); g.ellipse(256, 176, 116, 116, 0, 0, Math.PI * 2); g.fill();
+    g.fillStyle = hair;
+    g.beginPath(); g.ellipse(256, 112, 106, 62, 0, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#1e1e28';
+    g.beginPath(); g.ellipse(221, 189, 17, 21, 0, 0, Math.PI * 2); g.fill();
+    g.beginPath(); g.ellipse(291, 189, 17, 21, 0, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#fff';
+    g.beginPath(); g.ellipse(226, 183, 6, 7, 0, 0, Math.PI * 2); g.fill();
+    g.beginPath(); g.ellipse(296, 183, 6, 7, 0, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = '#b45a5a'; g.lineWidth = 6; g.beginPath();
+    g.arc(256, 214, 24, 0.3, Math.PI - 0.3); g.stroke();
+    return c;
+  }
+
+  function loadDemoCharacter() {
+    var c = drawDemoCharacter();
+    return new Promise(function (resolve) {
+      c.toBlob(function (blob) {
+        resolve(new File([blob], 'demo-character.png', { type: 'image/png' }));
+      }, 'image/png');
+    }).then(function (file) { return addFiles([file]); });
+  }
+
   function addFiles(fileList) {
     var files = Array.prototype.slice.call(fileList).filter(function (f) {
       return /^image\//.test(f.type) || /\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(f.name);
@@ -243,6 +293,21 @@
       state.lastRun = result;
       state.running = false;
 
+      // 全身校验：光标只有几十像素，半身/头像做出来是"半截人"
+      var fig = null;
+      try {
+        fig = CS.figure.checkFullBody({
+          mask: result.subject.mask,
+          w: result.subject.pixmap.w,
+          h: result.subject.pixmap.h,
+          box: result.box
+        });
+      } catch (e) { fig = null; }
+      asset.figure = fig;
+      if (fig && fig.level === 'warn') {
+        pushMessage('agent', '「' + asset.name + '」' + fig.reason + '。建议换一张全身图（头、身体、腿都完整）再做光标。');
+      }
+
       // 默认铺满全部 17 个槽位：导出的主题才是"整套"
       var mode = SET.prefs.autobindMode || 'all';
       var targets = o.slotId ? [o.slotId]
@@ -250,6 +315,12 @@
           : (mode === 'all' ? S.ORDER.slice()
             : mode === 'essential' ? S.ESSENTIAL.slice()
               : [state.selected]);
+      if (fig && fig.level === 'warn' && SET.prefs.strictFullBody !== false) {
+        targets = [];
+        D.toast('已拦截：这张图不像全身图（' + fig.reason + '）');
+        setStatus('已拦截：' + fig.reason + '。请换全身图，或在设置里关闭「严格要求全身图」', true);
+      }
+
       if (!targets.length) {
         pushMessage('agent', '「' + asset.name + '」已放进素材库，但文件名没对上槽位；点右侧槽位再点它即可绑定。');
       }
@@ -453,6 +524,7 @@
   }
 
   function renderPreview() {
+    try { renderMiniPreview(); } catch (e) { /* ignore */ }
     var slot = selectedSlot();
     var cv = D.$('#preview');
     var empty = D.$('#empty-stage');
@@ -468,6 +540,23 @@
     sub.push(slot.frames.length > 1 ? slot.frames.length + ' 帧动画' : '静态光标');
     if (slot.master) sub.push('32–256 七档' + (slot.frames.length > 1 ? '／动画五档' : ''));
     D.$('#stage-sub').textContent = sub.join(' · ');
+  }
+
+  /** 真实 32px 预览（浅底 / 深底各一个） */
+  function renderMiniPreview() {
+    var host = D.$('#mini-preview');
+    if (!host) return;
+    var slot = selectedSlot();
+    var view = slot.frames.length ? frameView(slot, 0) : null;
+    if (!view) { host.innerHTML = ''; return; }
+    var c = document.createElement('canvas');
+    c.width = c.height = 32;
+    var g = c.getContext('2d');
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(DRAW.toCanvas(view.pixmap), 0, 0, 32, 32);
+    var url = c.toDataURL('image/png');
+    host.innerHTML = '<i class="light" style="background-image:url(' + url + ')"></i>' +
+      '<i class="dark" style="background-image:url(' + url + ')"></i>';
   }
 
   function renderSizes() {
@@ -1875,6 +1964,19 @@
     D.$('#btn-fill-all').addEventListener('click', fillAllSlots);
     D.$('#btn-template').addEventListener('click', applyTemplate);
     D.$('#btn-ai-pose').addEventListener('click', applyAIPoses);
+
+    if (D.$('#btn-demo')) {
+      D.$('#btn-demo').addEventListener('click', function () { loadDemoCharacter(); });
+    }
+    if (D.$('#btn-onboard-close')) {
+      D.$('#btn-onboard-close').addEventListener('click', function () {
+        try { localStorage.setItem('cs.onboarded', '1'); } catch (e) { /* ignore */ }
+        D.$('#onboard').hidden = true;
+      });
+      try {
+        if (!localStorage.getItem('cs.onboarded')) D.$('#onboard').hidden = false;
+      } catch (e) { /* ignore */ }
+    }
     D.$('#btn-ai-retry').addEventListener('click', function () { applyAIPoses({ only: state.aiFailed.slice() }); });
     D.$('#btn-export-one').addEventListener('click', function () { exportSlot(state.selected); });
     D.$('#btn-export-zip').addEventListener('click', exportTheme);

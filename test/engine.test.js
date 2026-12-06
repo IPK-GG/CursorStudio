@@ -340,6 +340,29 @@ check('贴纸预设描边更粗', ST.preset('sticker').outline.width > ST.preset
   const scheme = JSON.parse(text('scheme.json'));
   check('scheme.json 只含已绑定槽位', Object.keys(scheme.slots).length === 2, JSON.stringify(scheme.slots));
 
+  // ---- 全身检测（figure.js）
+  const F = require('../src/engine/figure.js');
+  const mk = (w, h, fn) => { const m = new Uint8Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (fn(x, y)) m[y * w + x] = 255; return m; };
+
+  const fullW = 120, fullH = 320;
+  const fullMask = mk(fullW, fullH, (x, y) => {
+    if (y < 80) return Math.hypot(x - 60, y - 40) < 34;
+    if (y < 230) return Math.abs(x - 60) < 34;
+    return (Math.abs(x - 44) < 13 || Math.abs(x - 76) < 13) && y < 318;
+  });
+  const full = F.checkFullBody({ mask: fullMask, w: fullW, h: fullH, box: { x: 0, y: 0, w: fullW, h: fullH } });
+  check('全身图判定为 ok', full.level === 'ok', JSON.stringify(full.metrics));
+
+  const headW = 140, headH = 140;
+  const headMask = mk(headW, headH, (x, y) => Math.hypot(x - 70, y - 70) < 62);
+  const head = F.checkFullBody({ mask: headMask, w: headW, h: headH, box: { x: 0, y: 0, w: headW, h: headH } });
+  check('头像被判为 warn', head.level === 'warn', JSON.stringify(head.metrics));
+
+  const bustW = 200, bustH = 210;
+  const bustMask = mk(bustW, bustH, (x, y) => (y < 100 ? Math.hypot(x - 100, y - 55) < 60 : Math.abs(x - 100) < 80));
+  const bust = F.checkFullBody({ mask: bustMask, w: bustW, h: bustH, box: { x: 0, y: 0, w: bustW, h: bustH } });
+  check('方图胸像被判为 warn', bust.level === 'warn', bust.level + ' ' + JSON.stringify(bust.metrics));
+
   console.log('\n----');
   console.log(fail ? '共 ' + fail + ' 项失败，' + pass + ' 项通过' : '全部通过（' + pass + ' 项）');
   process.exit(fail ? 1 : 0);
