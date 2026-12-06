@@ -1,4 +1,4 @@
-# 一键验收 —— 引擎、真机 Windows API、安装脚本（可选浏览器）
+﻿# 一键验收 —— 引擎、真机 Windows API、安装脚本（可选浏览器）
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File test\run-all.ps1
 #   powershell -NoProfile -ExecutionPolicy Bypass -File test\run-all.ps1 -Browser

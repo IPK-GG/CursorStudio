@@ -190,7 +190,8 @@
       </div>
       <div class="slots" id="slots"></div>
       <div class="export">
-        <button class="btn" id="btn-ai-pose">AI 换姿势（6 次调用）</button>
+        <button class="btn" id="btn-ai-pose">AI 换姿势（17 次调用）</button>
+        <button class="btn" id="btn-ai-retry" hidden>只重跑失败</button>
         <button class="btn" id="btn-template">用模板合成 17 个（角色 + 符号）</button>
         <button class="btn" id="btn-fill-all">把这个样式铺满全部 17 个槽位</button>
         <button class="btn" id="btn-export-one">只下载当前槽位（单个 .cur）</button>
@@ -264,6 +265,12 @@
       <label for="pref-gateway">AI 网关地址（AI 换姿势用）</label>
       <input id="pref-gateway" placeholder="http://127.0.0.1:8787">
       <span class="help">本地用 node server/gateway.js 启动后填那个地址；留空则用当前站点同源。file:// 打开时必须填。</span>
+    </div>
+    <div class="field">
+      <label class="switch"><input type="checkbox" id="pref-ai-perslot"><span class="track"></span>AI：每个槽位单独生成（17 次调用，更贴合）</label>
+    </div>
+    <div class="field">
+      <label class="switch"><input type="checkbox" id="pref-autoexport"><span class="track"></span>生成完成后自动下载主题包</label>
     </div>
     <div class="field">
       <label class="switch"><input type="checkbox" id="pref-animate"><span class="track"></span>多帧时自动播放预览</label>

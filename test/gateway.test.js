@@ -10,7 +10,9 @@
 
 const http = require('http');
 const { spawn } = require('child_process');
+const os = require('os');
 const path = require('path');
+const fs = require('fs');
 
 const ROOT = path.join(__dirname, '..');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -47,10 +49,12 @@ function startGateway(port, provider, extraEnv, extraArgs) {
 
 /** 假供应商：模拟 DashScope 与火山方舟的响应 */
 function startFakeProvider(port) {
+  const counts = { calls: 0 };
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => { body += c; });
     req.on('end', () => {
+      counts.calls++;
       res.setHeader('Content-Type', 'application/json');
       if (req.url.indexOf('multimodal-generation') >= 0) {
         res.end(JSON.stringify({
@@ -66,7 +70,7 @@ function startFakeProvider(port) {
       res.end('{}');
     });
   });
-  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve(server)));
+  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve({ server: server, counts: counts })));
 }
 
 (async () => {
@@ -75,7 +79,7 @@ function startFakeProvider(port) {
 
   try {
     /* ---------------------------------------------- 1. mock 基本行为 */
-    const gw1 = startGateway(8791, 'mock', { AI_API_KEY: '' }, ['--quota', '2']);
+    const gw1 = startGateway(8791, 'mock', { AI_API_KEY: '', AI_SKIP_KEY_FILE: '1', AI_CACHE: '0' }, ['--quota', '2']);
     children.push(gw1);
     const health = await waitHealth(8791);
     check('网关启动', health.status === 'ok');
@@ -120,6 +124,8 @@ function startFakeProvider(port) {
 
     /* ------------------------------------- 2. DashScope（Qwen 图像编辑） */
     fake = await startFakeProvider(8793);
+    const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cs-ai-cache-'));
+    fake.cacheDir = cacheDir;
     const gw2 = startGateway(8795, 'dashscope', {
       AI_API_KEY: 'test-key', AI_BASE_URL: 'http://127.0.0.1:8793'
     });
@@ -136,6 +142,16 @@ function startFakeProvider(port) {
     check('DashScope 调用成功', res.ok && json.ok === true, JSON.stringify(json).slice(0, 160));
     check('DashScope 解析出图片', json.ok && /^data:image\/png;base64,QUJD$/.test(json.images[0].dataUrl),
       json.ok ? json.images[0].dataUrl.slice(0, 40) : json.error);
+
+    // 缓存：同一请求第二次应命中，且不再打供应商
+    var callsBefore = fake.counts.calls;
+    res = await fetch('http://127.0.0.1:8795/api/pose', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image: PNG_1PX, pose: 'hold-front' })
+    });
+    json = await res.json();
+    check('相同请求命中缓存', res.ok && json.ok === true && json.cached === true, 'cached=' + json.cached);
+    check('命中缓存不再调用供应商', fake.counts.calls === callsBefore, 'calls=' + fake.counts.calls + '/' + callsBefore);
 
     /* ------------------------------------------- 3. 火山 SeedEdit */
     const gw3 = startGateway(8796, 'volc', {
@@ -156,7 +172,7 @@ function startFakeProvider(port) {
 
     /* ------------------------------------- 4. 供应商报错要能透传 */
     const gw4 = startGateway(8797, 'dashscope', {
-      AI_API_KEY: 'test-key', AI_BASE_URL: 'http://127.0.0.1:9'   // 打不通
+      AI_API_KEY: 'test-key', AI_BASE_URL: 'http://127.0.0.1:9', AI_RETRY: '0', AI_CACHE: '0'   // 打不通
     });
     children.push(gw4);
     await waitHealth(8797);
@@ -168,7 +184,7 @@ function startFakeProvider(port) {
     check('供应商不可达时返回 502 且带原因', res.status === 502 && json.ok === false && !!json.error, json.error);
   } finally {
     children.forEach((c) => { try { c.kill('SIGKILL'); } catch (e) { /* ignore */ } });
-    if (fake) fake.close();
+    if (fake) fake.server.close();
   }
 
   console.log('\n----');

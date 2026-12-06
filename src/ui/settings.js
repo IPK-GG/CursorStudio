@@ -15,6 +15,7 @@
     autobindMode: 'all',
     gatewayUrl: '',
     aiPerSlot: true,
+    autoExport: true,
     animate: true
   };
 
@@ -139,6 +140,9 @@
   function fillPrefsForm() {
     D.$('#pref-limit').value = String(prefs.limit);
     if (D.$('#pref-autobind-mode')) D.$('#pref-autobind-mode').value = prefs.autobindMode || 'all';
+    if (D.$('#pref-gateway')) D.$('#pref-gateway').value = prefs.gatewayUrl || '';
+    if (D.$('#pref-ai-perslot')) D.$('#pref-ai-perslot').checked = prefs.aiPerSlot !== false;
+    if (D.$('#pref-autoexport')) D.$('#pref-autoexport').checked = prefs.autoExport !== false;
     D.$('#pref-animate').checked = !!prefs.animate;
   }
 
@@ -199,6 +203,33 @@
     if (animate) {
       animate.addEventListener('change', function () {
         prefs.animate = animate.checked; savePrefs();
+      });
+    }
+
+    var gateway = D.$('#pref-gateway');
+    if (gateway) {
+      gateway.addEventListener('change', function () {
+        prefs.gatewayUrl = gateway.value.trim();
+        savePrefs();
+        D.toast(prefs.gatewayUrl ? 'AI 网关：' + prefs.gatewayUrl : 'AI 网关：使用当前站点同源');
+      });
+    }
+
+    var perSlot = D.$('#pref-ai-perslot');
+    if (perSlot) {
+      perSlot.addEventListener('change', function () {
+        prefs.aiPerSlot = perSlot.checked;
+        savePrefs();
+        D.toast(prefs.aiPerSlot ? 'AI：每个槽位单独生成（17 次调用）' : 'AI：6 个姿势复用（6 次调用）');
+      });
+    }
+
+    var autoExport = D.$('#pref-autoexport');
+    if (autoExport) {
+      autoExport.addEventListener('change', function () {
+        prefs.autoExport = autoExport.checked;
+        savePrefs();
+        D.toast(prefs.autoExport ? '生成完成后会自动下载主题包' : '生成后需手动点导出');
       });
     }
 

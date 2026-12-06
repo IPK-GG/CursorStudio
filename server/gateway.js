@@ -24,6 +24,7 @@
 'use strict';
 
 const http = require('http');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { URL } = require('url');
@@ -47,6 +48,7 @@ function parseArgs(argv) {
 const args = parseArgs(process.argv);
 const PROVIDER = (args.provider || process.env.AI_PROVIDER || 'mock').toLowerCase();
 function readKey() {
+  if (process.env.AI_SKIP_KEY_FILE === '1') return '';
   if (process.env.AI_API_KEY) return String(process.env.AI_API_KEY).trim();
   // 本地开发：把 key 放 .secrets/ai.key（已 gitignore），不用出现在命令行里
   const candidates = [
@@ -64,6 +66,19 @@ const MODEL = args.model || process.env.AI_MODEL || '';
 const BASE = (process.env.AI_BASE_URL || '').replace(/\/+$/, '');
 const QUOTA = args.quota || Number(process.env.AI_QUOTA || 60);
 
+// 结果缓存：同一张图 + 同一个姿势 + 同一个模型，重跑不再计费
+const CACHE_ON = process.env.AI_CACHE !== '0';
+const CACHE_DIR = process.env.AI_CACHE_DIR || path.join(__dirname, '..', '.cache', 'ai');
+if (CACHE_ON) { try { fs.mkdirSync(CACHE_DIR, { recursive: true }); } catch (e) { /* ignore */ } }
+
+function cacheKey(req) {
+  var h = crypto.createHash('sha256');
+  h.update(String(req.image || ''));
+  h.update('|' + (req.pose || '') + '|' + (req.hint || ''));
+  h.update('|' + PROVIDER + '|' + (MODEL || defaultModel()));
+  return h.digest('hex').slice(0, 32);
+}
+
 function defaultModel() {
   if (MODEL) return MODEL;
   if (PROVIDER === 'openai') return 'gpt-image-1';
@@ -73,7 +88,7 @@ function defaultModel() {
   return 'mock';
 }
 
-const state = { used: 0, startedAt: new Date().toISOString(), lastError: '' };
+const state = { used: 0, cacheHits: 0, startedAt: new Date().toISOString(), lastError: '' };
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -366,6 +381,7 @@ const server = http.createServer((req, res) => {
       model: MODEL || defaultModel(),
       hasKey: !!API_KEY,
       used: state.used,
+      cacheHits: state.cacheHits,
       quota: QUOTA,
       pricePerImage: Number(process.env.AI_PRICE || 0.5),
       modelLabel: defaultModel(),
@@ -387,10 +403,31 @@ const server = http.createServer((req, res) => {
         return;
       }
       const pose = String(body.pose || 'hold-front');
+      const hint = String(body.hint || '');
+      const key = CACHE_ON ? cacheKey({ image: body.image, pose: pose, hint: hint }) : '';
+      const cachedFile = key ? path.join(CACHE_DIR, key + '.png') : '';
+      if (CACHE_ON && cachedFile && fs.existsSync(cachedFile)) {
+        try {
+          const b64 = fs.readFileSync(cachedFile).toString('base64');
+          state.cacheHits++;
+          sendJson(res, 200, {
+            ok: true, provider: PROVIDER, pose: pose, cached: true,
+            images: [{ mime: 'image/png', dataUrl: 'data:image/png;base64,' + b64 }],
+            ms: 0, used: state.used
+          });
+          return;
+        } catch (e) { /* 缓存坏了就继续真调 */ }
+      }
       // 配额在成功后计数（429 不占额度）
       try {
-        const images = await callProvider({ image: body.image, pose, style: body.style, hint: body.hint });
+        const images = await callProvider({ image: body.image, pose, style: body.style, hint: hint });
         state.used++;
+        if (CACHE_ON && images[0] && images[0].dataUrl) {
+          try {
+            const i = images[0].dataUrl.indexOf('base64,');
+            if (i > 0) fs.writeFileSync(path.join(CACHE_DIR, key + '.png'), Buffer.from(images[0].dataUrl.slice(i + 7), 'base64'));
+          } catch (e) { /* 缓存失败不影响返回 */ }
+        }
         sendJson(res, 200, {
           ok: true,
           provider: PROVIDER,

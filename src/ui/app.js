@@ -32,6 +32,7 @@
     messages: [],
     steps: [],
     running: false,
+    aiFailed: [],
     lastRun: null,
     playing: true,
     frameIndex: 0
@@ -1343,6 +1344,14 @@
     return buildTemplateSlotFromCharacter(charMaster, slotId);
   }
 
+  /** 有失败槽位时显示「只重跑失败」按钮 */
+  function updateAiRetryButton() {
+    var btn = D.$('#btn-ai-retry');
+    if (!btn) return;
+    var n = (state.aiFailed || []).length;
+    btn.hidden = n === 0;
+    btn.textContent = '只重跑失败（' + n + ' 个，约 ¥' + (n * 0.5).toFixed(1) + '）';
+  }
   /** 用当前槽位的角色，一次生成 17 个「角色 + 符号」光标 */
   function applyTemplate() {
     var src = selectedSlot();
@@ -1483,7 +1492,7 @@
    *  - 每槽位单独生成（17 次）：每个光标一个姿势 + 一段"左上留白"的提示词，最贴合
    *  - 6 个基础姿势复用（6 次）：省钱，同姿势换符号
    */
-  function applyAIPoses() {
+  function applyAIPoses(opts) {
     var src = selectedSlot();
     var asset = assetById(src.assetId);
     if (!asset || !asset.subject) { D.toast('先在当前槽位放一张角色图'); return; }
@@ -1507,7 +1516,8 @@
       if (!okGo) { D.toast('已取消，没有产生费用'); return; }
     }
 
-    var only = (typeof window !== 'undefined' && window.__AI_ONLY__ && window.__AI_ONLY__.length) ? window.__AI_ONLY__ : null;
+    var only = (opts && opts.only && opts.only.length) ? opts.only
+      : ((typeof window !== 'undefined' && window.__AI_ONLY__ && window.__AI_ONLY__.length) ? window.__AI_ONLY__ : null);
     var taskIds = only || S.ORDER;
 
     var tasks;
@@ -1526,6 +1536,7 @@
     }
 
     var finished = 0;
+    var cachedHits = 0;
     setStatus('AI 重画中：0/' + tasks.length + '（会消耗 API 额度）…');
 
     var parallel = Math.max(1, Math.min(4, Number(SET.prefs.aiConcurrency || 1)));
@@ -1561,6 +1572,7 @@
           return j;
         });
       }).then(function (j) {
+        if (j.cached) cachedHits++;
         var first = (j.images || [])[0];
         if (!first) throw new Error('网关没返回图片');
         return dataUrlToPixmap(first.dataUrl, 512).then(function (pix) {
@@ -1635,10 +1647,18 @@
       state.frameIndex = 0;
       applyMaster(state.slots.Arrow);
       renderSlots(); renderAssets(); renderPreview(); renderSizes(); renderControls(); renderFacts();
+      state.aiFailed = failed.slice();
+      updateAiRetryButton();
       setStatus('AI 重画完成：' + applied + '/' + S.ORDER.length + ' 个光标' +
-        (failed.length ? '，失败：' + failed.join('、') : '') + ' · 直接导出整套主题');
+        (cachedHits ? '（' + cachedHits + ' 张命中缓存，未计费）' : '') +
+        (failed.length ? '，失败：' + failed.join('、') + '（可点「只重跑失败」）' : ' · 直接导出整套主题'));
       pushMessage('agent', 'AI 换姿势完成：' + applied + ' 个槽位。不满意可以再点一次重抽。');
       if (btn) { btn.disabled = false; btn.textContent = label; }
+
+      var skipExport = (typeof window !== 'undefined' && window.__AI_NO_AUTOEXPORT__);
+      if (!skipExport && (!SET.prefs || SET.prefs.autoExport !== false)) {
+        setTimeout(function () { exportTheme(); }, 700);
+      }
     }).catch(function (e) {
       setStatus('AI 换姿势失败：' + e.message, true);
       if (btn) { btn.disabled = false; btn.textContent = label; }
@@ -1722,6 +1742,7 @@
     D.$('#btn-fill-all').addEventListener('click', fillAllSlots);
     D.$('#btn-template').addEventListener('click', applyTemplate);
     D.$('#btn-ai-pose').addEventListener('click', applyAIPoses);
+    D.$('#btn-ai-retry').addEventListener('click', function () { applyAIPoses({ only: state.aiFailed.slice() }); });
     D.$('#btn-export-one').addEventListener('click', function () { exportSlot(state.selected); });
     D.$('#btn-export-zip').addEventListener('click', exportTheme);
     D.$('#btn-export-theme').addEventListener('click', exportTheme);
