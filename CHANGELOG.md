@@ -8,6 +8,17 @@
 ### 计划中
 - 云端增强的真实联调（需要网关部署或用户自带 key）
 
+## [2.18.0] - 2026-12-09
+
+### 新增
+- **视觉与图像可分开配置**：`AI_VISION_PROVIDER` / `AI_VISION_BASE_URL` / `AI_VISION_MODEL`，
+  图像继续用云（`AI_PROVIDER`），视觉分析可以指向**本机 Ollama**（完全离线、零费用）
+- 支持 `ollama` / `local` 作为视觉供应商别名（OpenAI 兼容协议，key 可填 `ollama`）
+
+### 实测
+- `qwen3-vl:4b-instruct`（Ollama，3.3 GB，RTX 4060 8GB）：首次加载约 180s，之后单次分析约 **10s**，
+  返回 `{style:"flat", removeBackground:true, hotspot:{u:0.5,v:0.5}, note:"cute cartoon character"}`
+
 ## [2.17.1] - 2026-12-09
 
 ### 变更

@@ -166,6 +166,24 @@ key 只存在这台浏览器的 `localStorage`。
   - 贴纸 = 粗白边 + 柔和投影，接近 AI 出图那种贴纸感
   - 卡通 = 深色描边 + 轻投影
 
+## 本地视觉模型（Ollama，零费用、离线）
+
+「云端增强」可以完全离线跑：视觉模型和图像模型分开配。
+
+```powershell
+ollama pull qwen3-vl:4b-instruct        # 约 3.3 GB，8GB 显存够用
+
+$env:AI_VISION_PROVIDER='ollama'
+$env:AI_VISION_BASE_URL='http://127.0.0.1:11434'
+$env:AI_VISION_MODEL='qwen3-vl:4b-instruct'
+$env:AI_API_KEY='ollama'
+node server/gateway.js --port 8787 --provider qwen --model qwen-image-2.0-pro-2026-06-22
+```
+
+- 图像仍走百炼/其他云（`AI_PROVIDER`），视觉走本机 Ollama，互不影响
+- 实测：本地 4B 首次加载约 180s，之后一次分析约 10s，**0 元**
+- 显存 8 GB 建议 4B；16 GB 以上可换 `qwen3-vl:8b-instruct`
+
 ## 自己运行（不用再找开发者）
 
 双击 `启动.cmd` 就行。它会：

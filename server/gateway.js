@@ -376,27 +376,27 @@ function extractJson(text) {
 
 function visionModelName() {
   if (process.env.AI_VISION_MODEL) return process.env.AI_VISION_MODEL;
-  if (PROVIDER === 'openai') return 'gpt-4o-mini';
-  if (PROVIDER === 'gemini') return 'gemini-2.0-flash';
-  if (PROVIDER === 'volc' || PROVIDER === 'seededit') return 'doubao-1.5-vision-pro';
-  if (PROVIDER === 'mock') return 'mock-vision';
+  const VP = String(process.env.AI_VISION_PROVIDER || PROVIDER).toLowerCase();
+  if (VP === 'openai') return 'gpt-4o-mini';
+  if (VP === 'gemini') return 'gemini-2.0-flash';
+  if (VP === 'volc' || VP === 'seededit') return 'doubao-1.5-vision-pro';
+  if (VP === 'mock') return 'mock-vision';
+  if (VP === 'ollama' || VP === 'local') return 'qwen3-vl:4b-instruct';
   return 'qwen3-vl-plus';
 }
 
 async function callVisionInner(req) {
-  if (!API_KEY) throw new Error('没有配置 AI_API_KEY');
+  const VP = String(process.env.AI_VISION_PROVIDER || PROVIDER).toLowerCase();
+  const vBase = String(process.env.AI_VISION_BASE_URL || BASE || '').replace(/\/+$/, '');
   const model = visionModelName();
-  const base = BASE || (
-    PROVIDER === 'openai' ? 'https://api.openai.com' :
-      PROVIDER === 'gemini' ? 'https://generativelanguage.googleapis.com' :
-        PROVIDER === 'volc' || PROVIDER === 'seededit' ? 'https://ark.cn-beijing.volces.com' :
-          'https://dashscope.aliyuncs.com'
-  );
+  const key = API_KEY || (VP === 'ollama' || VP === 'local' ? 'ollama' : '');
+  if (!key) throw new Error('没有配置 AI_API_KEY（本地 Ollama 可设 AI_API_KEY=ollama）');
 
-  if (PROVIDER === 'openai') {
-    const res = await fetch(base + '/v1/chat/completions', {
+  if (VP === 'openai' || VP === 'ollama' || VP === 'local') {
+    const url = (vBase || (VP === 'openai' ? 'https://api.openai.com' : 'http://127.0.0.1:11434')) + '/v1/chat/completions';
+    const res = await fetch(url, {
       method: 'POST',
-      headers: { Authorization: 'Bearer ' + API_KEY, 'Content-Type': 'application/json' },
+      headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model: model,
         temperature: 0,
@@ -407,13 +407,16 @@ async function callVisionInner(req) {
       })
     });
     const text = await res.text();
-    if (!res.ok) throw new Error('OpenAI vision HTTP ' + res.status + ': ' + text.slice(0, 200));
+    if (!res.ok) throw new Error('OpenAI 兼容 vision HTTP ' + res.status + ': ' + text.slice(0, 300));
     const j = JSON.parse(text);
-    return ((j.choices || [])[0] || {}).message ? j.choices[0].message.content : '';
+    const msg = ((j.choices || [])[0] || {}).message || {};
+    if (typeof msg.content === 'string') return msg.content;
+    return (msg.content || []).map(function (c) { return c.text; }).filter(Boolean).join('\n');
   }
 
-  if (PROVIDER === 'gemini') {
-    const url = base + '/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(API_KEY);
+  if (VP === 'gemini') {
+    const url = (vBase || 'https://generativelanguage.googleapis.com') + '/v1beta/models/' +
+      encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(key);
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -423,16 +426,16 @@ async function callVisionInner(req) {
       ] }] })
     });
     const text = await res.text();
-    if (!res.ok) throw new Error('Gemini vision HTTP ' + res.status + ': ' + text.slice(0, 200));
+    if (!res.ok) throw new Error('Gemini vision HTTP ' + res.status + ': ' + text.slice(0, 300));
     const j = JSON.parse(text);
     const parts = (((j.candidates || [])[0] || {}).content || {}).parts || [];
     return parts.map(function (x) { return x.text; }).filter(Boolean).join('\n');
   }
 
-  if (PROVIDER === 'volc' || PROVIDER === 'seededit') {
-    const res = await fetch(base + '/api/v3/chat/completions', {
+  if (VP === 'volc' || VP === 'seededit') {
+    const res = await fetch((vBase || 'https://ark.cn-beijing.volces.com') + '/api/v3/chat/completions', {
       method: 'POST',
-      headers: { Authorization: 'Bearer ' + API_KEY, 'Content-Type': 'application/json' },
+      headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model: model,
         messages: [{ role: 'user', content: [
@@ -442,17 +445,17 @@ async function callVisionInner(req) {
       })
     });
     const text = await res.text();
-    if (!res.ok) throw new Error('火山 vision HTTP ' + res.status + ': ' + text.slice(0, 200));
+    if (!res.ok) throw new Error('火山 vision HTTP ' + res.status + ': ' + text.slice(0, 300));
     const j = JSON.parse(text);
-    return ((j.choices || [])[0] || {}).message ? j.choices[0].message.content : '';
+    const msg = ((j.choices || [])[0] || {}).message || {};
+    return typeof msg.content === 'string' ? msg.content : '';
   }
 
-  // dashscope / qwen：走 OpenAI 兼容接口（qwen3-vl 系列）
-  const visionBase = BASE || 'https://dashscope.aliyuncs.com';
-  const compatibleUrl = visionBase.replace(/\/+$/, '') + '/compatible-mode/v1/chat/completions';
-  const res = await fetch(compatibleUrl, {
+  // dashscope / qwen：OpenAI 兼容接口
+  const url = (vBase || 'https://dashscope.aliyuncs.com').replace(/\/+$/, '') + '/compatible-mode/v1/chat/completions';
+  const res = await fetch(url, {
     method: 'POST',
-    headers: { Authorization: 'Bearer ' + API_KEY, 'Content-Type': 'application/json' },
+    headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       model: model,
       temperature: 0,
