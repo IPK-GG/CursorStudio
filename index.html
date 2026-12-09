@@ -34,7 +34,7 @@
 <main id="view-workbench" class="layout">
 
   <!-- 左：素材 + agent -->
-  <div>
+  <div class="col col-left">
     <section class="panel">
       <div class="panel-head">
         <h2>素材</h2>
@@ -44,15 +44,16 @@
       <div class="onboard" id="onboard" hidden>
         <b>三步做出整套光标</b>
         <span>① 传一张<b>全身</b>角色图　② 选风格（或让 AI 换姿势）　③ 导出 zip → 安装</span>
-        <button class="btn btn-ghost" id="btn-onboard-close" type="button">知道了</button>
+        <button class="btn btn-ghost tiny" id="btn-onboard-close" type="button">知道了</button>
       </div>
 
       <div class="drop" id="drop" tabindex="0" role="button" aria-label="上传图片">
+        <svg class="drop-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0l-4 4m4-4l4 4M5 15v3a2 2 0 002 2h10a2 2 0 002-2v-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <strong>把图片拖进来，或点这里选</strong>
         <span>PNG / JPG / WebP / GIF / BMP / AVIF，也可以直接 <span class="kbd">Ctrl</span>+<span class="kbd">V</span> 粘贴</span>
       </div>
-      <div class="row" style="margin: 10px 14px 0">
-        <button class="btn btn-ghost" id="btn-demo" type="button">试试示例角色（全身）</button>
+      <div class="demo-row">
+        <button class="btn btn-ghost tiny" id="btn-demo" type="button">试试示例角色（全身）</button>
       </div>
       <input type="file" id="file-input" accept="image/*" multiple hidden>
 
@@ -66,7 +67,7 @@
     <section class="panel">
       <div class="panel-head">
         <h2>AI 流水线</h2>
-        <span class="meta" id="agent-state">待命</span>
+        <span class="meta pill" id="agent-state">待命</span>
       </div>
 
       <ol class="steps" id="steps"></ol>
@@ -94,15 +95,15 @@
   </div>
 
   <!-- 中：舞台 + 控件 -->
-  <div>
+  <div class="col col-center">
     <section class="panel">
       <div class="stage-head">
-        <div>
+        <div class="stage-id">
           <div class="title" id="stage-title">正常选择</div>
           <div class="sub" id="stage-sub">还没有素材</div>
-          <span class="mini-preview" id="mini-preview" title="真实 32px 大小"></span>
         </div>
-        <div class="row">
+        <span class="mini-preview" id="mini-preview" title="真实 32px 大小"></span>
+        <div class="row stage-tools">
           <button class="btn tiny" id="btn-hotspot-center">热点居中</button>
           <button class="btn tiny danger" id="btn-clear-slot">清空槽位</button>
         </div>
@@ -113,6 +114,9 @@
           <canvas id="preview" width="512" height="512" aria-label="光标预览"></canvas>
         </div>
         <div class="empty-stage" id="empty-stage" hidden>
+          <div class="empty-art" aria-hidden="true">
+            <svg viewBox="0 0 64 64"><path d="M18 10l30 20-13 3-6 13z" fill="currentColor"/></svg>
+          </div>
           <div class="big">先放一张图进来</div>
           <div class="sub">任意图片都行——它会自动抠图、裁切、挑风格、定热点。</div>
           <div class="gen-actions">
@@ -156,55 +160,61 @@
       </div>
 
       <div class="controls">
-        <div class="ctrl">
-          <div class="ctrl-head"><span>风格预设</span><span class="val" id="preset-name">扁平</span></div>
+        <div class="ctrl-group">
+          <div class="group-title"><span>风格</span><span class="val" id="preset-name">扁平</span></div>
           <div class="presets" id="presets"></div>
+
+          <div class="ctrl-line">
+            <span class="ctrl-label">主体大小</span>
+            <input type="range" id="fill" min="40" max="100" value="82">
+            <span class="val" id="fill-val">82%</span>
+          </div>
+
+          <div class="ctrl-line">
+            <label class="switch"><input type="checkbox" id="outline-on"><span class="track"></span>描边</label>
+            <div class="swatches" id="outline-colors"></div>
+          </div>
+          <div class="ctrl-line">
+            <span class="ctrl-label">粗细</span>
+            <input type="range" id="outline-width" min="0" max="12" value="3">
+            <span class="val" id="outline-val">3</span>
+          </div>
+
+          <div class="ctrl-line toggles">
+            <label class="switch"><input type="checkbox" id="shadow-on"><span class="track"></span>投影</label>
+            <label class="switch"><input type="checkbox" id="plate-on"><span class="track"></span>底板</label>
+            <label class="switch"><input type="checkbox" id="mono-on"><span class="track"></span>单色</label>
+            <select id="pixel-select" class="select">
+              <option value="0">不像素化</option>
+              <option value="4">像素 4</option>
+              <option value="8">像素 8</option>
+              <option value="12">像素 12</option>
+            </select>
+          </div>
         </div>
 
-        <div class="ctrl">
-          <div class="ctrl-head"><span>主体大小</span><span class="val" id="fill-val">82%</span></div>
-          <input type="range" id="fill" min="40" max="100" value="82">
-        </div>
-
-        <div class="row">
-          <label class="switch"><input type="checkbox" id="outline-on"><span class="track"></span>描边</label>
-          <div class="swatches" id="outline-colors"></div>
-          <div class="grow"></div>
-          <div class="ctrl-head"><span>粗细</span><span class="val" id="outline-val">3</span></div>
-          <input type="range" id="outline-width" min="0" max="12" value="3" style="width:120px">
-        </div>
-
-        <div class="row">
-          <label class="switch"><input type="checkbox" id="shadow-on"><span class="track"></span>投影</label>
-          <label class="switch"><input type="checkbox" id="plate-on"><span class="track"></span>底板</label>
-          <label class="switch"><input type="checkbox" id="mono-on"><span class="track"></span>单色</label>
-          <div class="grow"></div>
-          <select id="pixel-select" class="btn tiny" style="padding:5px 8px">
-            <option value="0">不像素化</option>
-            <option value="4">像素 4</option>
-            <option value="8">像素 8</option>
-            <option value="12">像素 12</option>
-          </select>
-        </div>
-
-        <div class="row">
-          <label class="switch"><input type="checkbox" id="rmbg-on"><span class="track"></span>自动抠背景</label>
-          <div class="grow"></div>
-          <div class="ctrl-head"><span>容差</span><span class="val" id="tol-val">26</span></div>
-          <input type="range" id="tol" min="6" max="90" value="26" style="width:120px">
-        </div>
-
-        <div class="row" id="anim-row" hidden>
-          <div class="ctrl-head"><span>动画帧率</span><span class="val" id="fps-val">8 fps</span></div>
-          <input type="range" id="fps" min="3" max="30" value="8" style="width:150px">
-        </div>
-
-        <div class="row">
-          <div class="ctrl-head"><span>热点</span></div>
-          <div class="presets" id="hotspot-modes">
-            <button class="preset" data-mode="tip-topleft">左上尖端</button>
-            <button class="preset" data-mode="tip-top">顶部尖端</button>
-            <button class="preset" data-mode="center">居中</button>
+        <div class="ctrl-group">
+          <div class="group-title"><span>抠图与热点</span></div>
+          <div class="ctrl-line">
+            <label class="switch"><input type="checkbox" id="rmbg-on"><span class="track"></span>自动抠背景</label>
+          </div>
+          <div class="ctrl-line">
+            <span class="ctrl-label">容差</span>
+            <input type="range" id="tol" min="6" max="90" value="26">
+            <span class="val" id="tol-val">26</span>
+          </div>
+          <div class="ctrl-line" id="anim-row" hidden>
+            <span class="ctrl-label">动画帧率</span>
+            <input type="range" id="fps" min="3" max="30" value="8">
+            <span class="val" id="fps-val">8 fps</span>
+          </div>
+          <div class="ctrl-line">
+            <span class="ctrl-label">热点</span>
+            <div class="presets segmented" id="hotspot-modes">
+              <button class="preset" data-mode="tip-topleft">左上尖端</button>
+              <button class="preset" data-mode="tip-top">顶部尖端</button>
+              <button class="preset" data-mode="center">居中</button>
+            </div>
           </div>
         </div>
       </div>
@@ -212,22 +222,27 @@
   </div>
 
   <!-- 右：槽位 + 导出 -->
-  <div class="panel-right">
+  <div class="col col-right panel-right">
     <section class="panel">
       <div class="panel-head">
         <h2>光标槽位</h2>
-        <span class="meta" id="slot-summary">0 / 17</span>
+        <span class="meta pill" id="slot-summary">0 / 17</span>
       </div>
       <div class="slots" id="slots"></div>
       <div class="export">
-        <button class="btn" id="btn-ai-pose">AI 换姿势（17 次调用）</button>
-        <button class="btn" id="btn-ai-retry" hidden>只重跑失败</button>
-        <button class="btn" id="btn-template">用模板合成 17 个（角色 + 符号）</button>
-        <button class="btn" id="btn-fill-all">把这个样式铺满全部 17 个槽位</button>
-        <button class="btn" id="btn-export-one">只下载当前槽位（单个 .cur）</button>
-        <button class="btn primary" id="btn-export-zip">下载整套主题 .zip（推荐）</button>
-        <ul class="facts" id="facts"></ul>
+        <div class="group-title"><span>批量生成</span></div>
+        <div class="action-list">
+          <button class="btn subtle" id="btn-template">用模板合成 17 个（角色 + 符号）</button>
+          <button class="btn subtle" id="btn-fill-all">把这个样式铺满全部 17 个槽位</button>
+          <button class="btn subtle ai" id="btn-ai-pose">AI 换姿势（17 次调用）</button>
+          <button class="btn subtle" id="btn-ai-retry" hidden>只重跑失败</button>
+        </div>
+
+        <div class="group-title"><span>导出</span></div>
+        <button class="btn primary big" id="btn-export-zip">下载整套主题 .zip（推荐）</button>
+        <button class="btn btn-ghost" id="btn-export-one">只下载当前槽位（单个 .cur）</button>
         <div class="status" id="status"></div>
+        <ul class="facts" id="facts"></ul>
       </div>
     </section>
   </div>

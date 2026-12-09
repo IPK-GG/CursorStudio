@@ -532,9 +532,7 @@
         DRAW.paint(cv, slot.thumb, 34);
         view.appendChild(cv);
       } else {
-        view.appendChild(D.el('div', {
-          style: 'width:22px;height:22px;border-radius:6px;border:1.5px dashed #d3ccbe'
-        }));
+        view.appendChild(D.el('div', { class: 'slot-ph' }));
       }
 
       var card = D.el('div', {
