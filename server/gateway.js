@@ -380,7 +380,7 @@ function visionModelName() {
   if (PROVIDER === 'gemini') return 'gemini-2.0-flash';
   if (PROVIDER === 'volc' || PROVIDER === 'seededit') return 'doubao-1.5-vision-pro';
   if (PROVIDER === 'mock') return 'mock-vision';
-  return 'qwen-vl-plus';
+  return 'qwen3-vl-plus';
 }
 
 async function callVisionInner(req) {
@@ -447,25 +447,39 @@ async function callVisionInner(req) {
     return ((j.choices || [])[0] || {}).message ? j.choices[0].message.content : '';
   }
 
-  // dashscope / qwen
-  const res = await fetch(base + '/api/v1/services/aigc/multimodal-generation/generation', {
+  // dashscope / qwen：走 OpenAI 兼容接口（qwen3-vl 系列）
+  const visionBase = BASE || 'https://dashscope.aliyuncs.com';
+  const compatibleUrl = visionBase.replace(/\/+$/, '') + '/compatible-mode/v1/chat/completions';
+  const res = await fetch(compatibleUrl, {
     method: 'POST',
     headers: { Authorization: 'Bearer ' + API_KEY, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       model: model,
-      input: { messages: [{ role: 'user', content: [
-        { image: req.image },
-        { text: VISION_PROMPT }
-      ] }] }
+      temperature: 0,
+      messages: [{ role: 'user', content: [
+        { type: 'text', text: VISION_PROMPT },
+        { type: 'image_url', image_url: { url: req.image } }
+      ] }]
     })
   });
   const text = await res.text();
-  if (!res.ok) throw new Error('DashScope vision HTTP ' + res.status + ': ' + text.slice(0, 200));
+  if (!res.ok) throw new Error('DashScope vision HTTP ' + res.status + ': ' + text.slice(0, 300));
   const j = JSON.parse(text);
-  const content = (((j.output || {}).choices || [])[0] || {}).message || {};
-  return (content.content || []).map(function (c) { return c.text; }).filter(Boolean).join('\n');
+  const msg = ((j.choices || [])[0] || {}).message || {};
+  if (typeof msg.content === 'string') return msg.content;
+  return (msg.content || []).map(function (c) { return c.text; }).filter(Boolean).join('\n');
 }
 
+function friendlyVisionError(msg) {
+  var m = String(msg || '');
+  if (/FreeTierOnly|Free quota exhausted/i.test(m)) {
+    return '百炼账号是「仅免费额度」模式，该模型的免费额度已用完：请到百炼控制台关闭该模式或充值后再试（视觉分析约 ¥0.01/次）';
+  }
+  if (/Model not exist/i.test(m)) {
+    return '视觉模型不存在：请用 AI_VISION_MODEL 指定可用模型（如 qwen3-vl-plus）';
+  }
+  return m;
+}
 async function callVision(req) {
   if (PROVIDER === 'mock') {
     return { style: 'pixel', removeBackground: true, hotspot: { u: 0.15, v: 0.1 }, note: 'mock：建议像素风' };
