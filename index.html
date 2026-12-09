@@ -115,7 +115,11 @@
         <div class="empty-stage" id="empty-stage" hidden>
           <div class="big">先放一张图进来</div>
           <div class="sub">任意图片都行——它会自动抠图、裁切、挑风格、定热点。</div>
-          <button class="btn primary gen-btn" id="btn-generate" type="button" hidden>生成 17 个光标</button>
+          <div class="gen-actions">
+            <button class="btn primary gen-btn" id="btn-generate" type="button" hidden>生成 17 个（本地 · 免费）</button>
+            <button class="btn gen-btn" id="btn-generate-ai" type="button" hidden>AI 换 17 个姿势（约 ¥8.5）</button>
+          </div>
+          <p class="gen-hint" id="gen-hint" hidden>本地生成：同一张图 + 符号，免费；AI：17 个不同姿势，按次计费。</p>
         </div>
       </div>
 

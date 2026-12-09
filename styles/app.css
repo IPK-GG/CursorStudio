@@ -975,3 +975,6 @@ body, .panel, .topbar, .btn, .slot, .drop, .ai-grid, .ai-cell, .field input, .fi
   transition: width .18s ease;
 }
 .gen-progress .label { font-size: 12px; color: var(--muted); min-width: 92px; text-align: right; }
+.gen-actions { display: flex; gap: 10px; align-items: center; margin-top: 18px; flex-wrap: wrap; justify-content: center; }
+.gen-actions .gen-btn { margin-top: 0; }
+.gen-hint { margin: 10px 0 0; font-size: 12px; color: var(--muted); text-align: center; }

@@ -621,6 +621,10 @@
           ? '生成 17 个光标大约 1 秒；生成后再挑风格、看效果、导出'
           : '任意图片都行——它会自动抠图、裁切、挑风格、定热点。';
         if (gbtn) gbtn.hidden = !ready;
+        var gai = D.$('#btn-generate-ai');
+        if (gai) gai.hidden = !ready;
+        var ghint = D.$('#gen-hint');
+        if (ghint) ghint.hidden = !ready;
       }
     }
     if (cv) cv.hidden = !has;
@@ -1455,32 +1459,49 @@
 
   /** 画一个「深色符号 + 白色贴纸边 + 投影」的贴纸 */
   function glyphSticker(glyphId, size) {
-    var shape = document.createElement('canvas');
-    shape.width = shape.height = size;
-    var g = shape.getContext('2d');
+    // 1) 画深色符号
+    var c = document.createElement('canvas');
+    c.width = c.height = size;
+    var g = c.getContext('2d');
     g.fillStyle = '#2b2b33';
     g.strokeStyle = '#2b2b33';
     g.lineWidth = Math.max(2, size * 0.02);
     CS.glyphs.draw(g, glyphId, size, 'fill');
 
-    var white = tintedCanvas(shape, '#ffffff', size);
-    var out = document.createElement('canvas');
-    out.width = out.height = size;
-    var o = out.getContext('2d');
+    var src = g.getImageData(0, 0, size, size).data;
+    var n = size * size;
+    var mask = new Uint8Array(n);
+    for (var i = 0; i < n; i++) mask[i] = src[i * 4 + 3];
 
-    o.save();
-    o.shadowColor = 'rgba(0,0,0,.45)';
-    o.shadowBlur = size * 0.07;
-    o.shadowOffsetY = size * 0.035;
-    o.drawImage(white, 0, 0);
-    o.restore();
+    // 2) 模糊 alpha 后阈值化 = 近似几何膨胀（边缘带抗锯齿）
+    var rimR = Math.max(3, Math.round(size * 0.05));
+    var soft = P.blurMask(mask, size, size, Math.max(2, Math.round(rimR * 0.8)));
+    var ring = new Uint8Array(n);
+    for (var j = 0; j < n; j++) {
+      var t = (soft[j] / 255 - 0.30) / 0.22;
+      t = t < 0 ? 0 : (t > 1 ? 1 : t);
+      ring[j] = Math.round(255 * t);
+    }
 
-    var r = size * 0.05;
-    [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(function (d) {
-      o.drawImage(white, d[0] * r, d[1] * r);
-    });
-    o.drawImage(shape, 0, 0);
-    return out;
+    // 3) 投影：把描边层再糊一点，垫在下面
+    var sb = P.blurMask(ring, size, size, Math.max(2, Math.round(size * 0.025)));
+
+    // 4) 合成：投影(黑) → 白边 → 深色本体
+    var out = new Uint8ClampedArray(n * 4);
+    for (var k = 0; k < n; k++) {
+      var sh = (sb[k] / 255) * 0.38;
+      var rg = ring[k] / 255;
+      var mk = mask[k] / 255;
+      var alpha = 1 - (1 - sh) * (1 - rg) * (1 - mk);
+      var r = 0, gg = 0, b = 0;
+      if (mk > 0.02) { r = 43; gg = 43; b = 51; }
+      else if (rg > 0.02) { r = 255; gg = 255; b = 255; }
+      out[k * 4] = r;
+      out[k * 4 + 1] = gg;
+      out[k * 4 + 2] = b;
+      out[k * 4 + 3] = Math.round(alpha * 255);
+    }
+    return DRAW.toCanvas({ w: size, h: size, data: out });
   }
 
   /** AI 出图是白底 JPEG：合成前先抠底，否则会叠出一个大白块 */
@@ -2193,6 +2214,10 @@ if (r && r.error && tasks[i] && tasks[i].id) {
     }
     if (D.$('#btn-ai-grid-close')) {
       D.$('#btn-ai-grid-close').addEventListener('click', function () { D.$('#ai-grid').hidden = true; });
+    }
+
+    if (D.$('#btn-generate-ai')) {
+      D.$('#btn-generate-ai').addEventListener('click', function () { applyAIPoses(); });
     }
 
     if (D.$('#btn-generate')) {
