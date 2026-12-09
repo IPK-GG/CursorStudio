@@ -2039,11 +2039,29 @@ if (r && r.error && tasks[i] && tasks[i].id) {
     });
     drop.addEventListener('drop', function (e) {
       e.preventDefault();
+      e.stopPropagation();
+      drop.classList.remove('over');
       if (e.dataTransfer.files && e.dataTransfer.files.length) addFiles(e.dataTransfer.files);
     });
 
-    window.addEventListener('dragover', function (e) { e.preventDefault(); });
-    window.addEventListener('drop', function (e) { e.preventDefault(); });
+    window.addEventListener('dragover', function (e) {
+      e.preventDefault();
+      var types = (e.dataTransfer && e.dataTransfer.types) || [];
+      var hasFiles = Array.prototype.indexOf.call(types, 'Files') >= 0;
+      if (hasFiles) {
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+        drop.classList.add('over');
+      }
+    });
+    window.addEventListener('dragleave', function (e) {
+      if (!e.relatedTarget) drop.classList.remove('over');
+    });
+    window.addEventListener('drop', function (e) {
+      e.preventDefault();
+      drop.classList.remove('over');
+      var files = e.dataTransfer && e.dataTransfer.files;
+      if (files && files.length) addFiles(files);
+    });
 
     window.addEventListener('paste', function (e) {
       var items = e.clipboardData && e.clipboardData.files;
