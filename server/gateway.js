@@ -684,9 +684,11 @@ const server = http.createServer((req, res) => {
       }
       try {
         const result = await callVision({ image: body.image });
-        spend.calls++;
-        spend.spend = Math.round((spend.spend + price) * 100) / 100;
-        saveSpend(spend);
+        if (PROVIDER !== 'mock') {
+          spend.calls++;
+          spend.spend = Math.round((spend.spend + price) * 100) / 100;
+          saveSpend(spend);
+        }
         if (CACHE_ON && cacheFile) {
           try { fs.writeFileSync(cacheFile, JSON.stringify(result)); } catch (e) { /* ignore */ }
         }
@@ -746,9 +748,11 @@ const server = http.createServer((req, res) => {
         const images = await callProvider({ image: body.image, pose, style: body.style, hint: hint });
         state.used++;
         state.totalMs += Date.now() - started;
-        spend.calls++;
-        spend.spend = Math.round((spend.spend + PRICE) * 100) / 100;
-        saveSpend(spend);
+        if (PROVIDER !== 'mock') {
+          spend.calls++;
+          spend.spend = Math.round((spend.spend + PRICE) * 100) / 100;
+          saveSpend(spend);
+        }
         if (CACHE_ON && images[0] && images[0].dataUrl) {
           try {
             const i = images[0].dataUrl.indexOf('base64,');
