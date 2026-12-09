@@ -311,8 +311,8 @@ async function callVolc(req) {
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
 async function withRetry(fn, label) {
-  const attempts = Number(process.env.AI_RETRY || 6);
-  let delay = Number(process.env.AI_RETRY_BASE_MS || 20000);
+  const attempts = Number(process.env.AI_RETRY || 8);
+  let delay = Number(process.env.AI_RETRY_BASE_MS || 45000);
   for (let i = 0; i <= attempts; i++) {
     try {
       return await fn();
@@ -322,7 +322,7 @@ async function withRetry(fn, label) {
       if (!retriable || i === attempts) throw e;
       console.log('  ' + (label || 'call') + ' 第 ' + (i + 1) + ' 次失败（' + msg.slice(0, 90) + '），' + Math.round(delay / 1000) + 's 后重试');
       await sleep(delay);
-      delay = Math.min(Math.round(delay * 1.6), 120000);
+      delay = Math.min(Math.round(delay * 1.5), 180000);
     }
   }
 }
@@ -330,7 +330,9 @@ async function withRetry(fn, label) {
 /** 两次调用之间的最小间隔，降低撞限流的概率 */
 let lastCallAt = 0;
 async function pace() {
-  const gap = Number(process.env.AI_PACE_MS || 0);
+  // 百炼图像模型每分钟配额很低：默认 45 秒一次，可用 AI_PACE_MS 覆盖
+  const dflt = (PROVIDER === 'qwen' || PROVIDER === 'dashscope') ? 45000 : 0;
+  const gap = Number(process.env.AI_PACE_MS || dflt);
   if (!gap) return;
   const wait = lastCallAt + gap - Date.now();
   if (wait > 0) await sleep(wait);
@@ -541,6 +543,28 @@ function corsHeaders(req) {
   };
 }
 
+function failUpstream(res, e, started) {
+  var msg = String((e && e.message) || e);
+  state.lastError = msg;
+  if (/FreeTierOnly|Free quota exhausted/i.test(msg)) {
+    sendJson(res, 402, {
+      ok: false,
+      error: '账号是「仅免费额度」模式，图像模型的免费额度已用完。请到百炼控制台：关闭「仅免费额度」开关，或充值后再试（约 ¥0.5/张）。',
+      ms: Date.now() - started
+    });
+    return;
+  }
+  if (/HTTP 429|Throttling|RateQuota/.test(msg)) {
+    sendJson(res, 429, {
+      ok: false,
+      error: '上游限流：该模型每分钟配额很低，已自动重试仍失败。请等 1 分钟再点「只重跑失败」，已成功的不会重复计费。',
+      ms: Date.now() - started
+    });
+    return;
+  }
+  sendJson(res, 502, { ok: false, error: msg, ms: Date.now() - started });
+}
+
 function sendJson(res, status, obj, extraHeaders) {
   const body = Buffer.from(JSON.stringify(obj), 'utf8');
   res.writeHead(status, Object.assign({
@@ -694,8 +718,7 @@ const server = http.createServer((req, res) => {
         }
         sendJson(res, 200, { ok: true, result: result, model: visionModelName(), ms: Date.now() - started, used: state.used });
       } catch (e) {
-        state.lastError = String(e.message || e);
-        sendJson(res, 502, { ok: false, error: state.lastError, ms: Date.now() - started });
+        failUpstream(res, e, started);
       }
     }).catch((e) => sendJson(res, 400, { ok: false, error: String(e.message || e) }));
     return;
@@ -768,8 +791,7 @@ const server = http.createServer((req, res) => {
           used: state.used
         });
       } catch (e) {
-        state.lastError = String(e.message || e);
-        sendJson(res, 502, { ok: false, error: state.lastError, ms: Date.now() - started });
+        failUpstream(res, e, started);
       }
     }).catch((e) => sendJson(res, 400, { ok: false, error: String(e.message || e) }));
     return;
