@@ -200,9 +200,11 @@
           state.assets.push(asset);
           renderAssets();
           // 文件名能对上槽位 → 只绑那一个；本批有映射时，没对上的先只进素材库，别覆盖别人
-          var opts = guessed[fileIndex]
-            ? { slotId: guessed[fileIndex] }
-            : (batchHasMapping ? { noBind: true } : {});
+          var manual = !(SET.prefs && SET.prefs.autoGenerate);
+          var opts = manual ? (guessed[fileIndex] ? { slotId: guessed[fileIndex] } : { noBind: true })
+            : (guessed[fileIndex]
+              ? { slotId: guessed[fileIndex] }
+              : (batchHasMapping ? { noBind: true } : {}));
           return runPipeline(asset, opts).then(function () { return restoreGeneration(asset); }).then(function () { return asset; });
         }).catch(function (err) {
           pushMessage('agent', '「' + file.name + '」读不出来：' + (err && err.message || err));
@@ -232,6 +234,16 @@
   }
 
   function updateStep(step) {
+    try {
+      var order = ['look', 'cut', 'focus', 'style', 'hotspot', 'render'];
+      var idx = order.indexOf(step.id);
+      if (idx >= 0) {
+        if (step.status === 'running') showProgress('分析中…');
+        var done = state.steps.filter(function (x) { return x.status === 'done'; }).length;
+        setProgress(Math.min(1, done / 6), '分析中 ' + done + '/6');
+        if (done === 6) setTimeout(hideProgress, 600);
+      }
+    } catch (e) { /* ignore */ }
     // 同步一份到 state.steps，自检模式要靠它判断流水线是否跑完
     for (var i = 0; i < state.steps.length; i++) {
       if (state.steps[i].id === step.id) {
@@ -523,13 +535,88 @@
     D.$('#slot-summary').textContent = bound + ' / ' + S.SLOTS.length;
   }
 
+
+  /* ------------------------------------------------ 进度条 */
+
+  function showProgress(label) {
+    var box = D.$('#gen-progress');
+    if (!box) return;
+    box.hidden = false;
+    var fill = D.$('#gen-fill');
+    if (fill) fill.style.width = '0%';
+    if (D.$('#gen-label')) D.$('#gen-label').textContent = label || '0%';
+  }
+
+  function setProgress(ratio, label) {
+    var fill = D.$('#gen-fill');
+    if (fill) fill.style.width = Math.round(Math.max(0, Math.min(1, ratio)) * 100) + '%';
+    if (label && D.$('#gen-label')) D.$('#gen-label').textContent = label;
+  }
+
+  function hideProgress() {
+    var box = D.$('#gen-progress');
+    if (box) box.hidden = true;
+  }
+
+  /** 把当前素材按算好的样式铺到 17 个槽位，带进度 */
+  function generateAllSlots(asset) {
+    var a = asset || activeAsset();
+    if (!a || !a.subject || !a.lastRun) { D.toast('先放一张图进来'); return Promise.resolve(); }
+    var style = a.lastRun.style;
+    var preset = a.lastRun.preset;
+    var total = S.ORDER.length;
+    showProgress('生成中…');
+    return new Promise(function (resolve) {
+      var i = 0;
+      (function step() {
+        if (i >= total) { resolve(); return; }
+        var id = S.ORDER[i];
+        var slot = state.slots[id];
+        slot.assetId = a.id;
+        slot.frames = [a.id];
+        slot.style = JSON.parse(JSON.stringify(style));
+        slot.preset = preset;
+        slot.cache.clear();
+        slot.hotspotManual = false;
+        slot.hotspotMode = S.byId(id).kind;
+        slot.hotspotUV = null;
+        applyMaster(slot);
+        i++;
+        setProgress(i / total, '生成中 ' + i + '/' + total);
+        setTimeout(step, 16);
+      })();
+    }).then(function () {
+      state.selected = 'Arrow';
+      applyMaster(state.slots.Arrow);
+      renderSlots(); renderPreview(); renderSizes(); renderControls(); renderFacts();
+      setProgress(1, '完成 17/17');
+      setTimeout(hideProgress, 600);
+      setStatus('已生成 17 个光标：先看效果，满意再导出');
+      D.toast('生成完成，可以看效果了');
+    });
+  }
+
   function renderPreview() {
     try { renderMiniPreview(); } catch (e) { /* ignore */ }
     var slot = selectedSlot();
     var cv = D.$('#preview');
     var empty = D.$('#empty-stage');
     var has = !!slot.master;
-    if (empty) empty.hidden = has;
+    if (empty) {
+      empty.hidden = has;
+      if (!has) {
+        var lastAsset = state.assets[state.assets.length - 1];
+        var ready = !!(lastAsset && lastAsset.subject && lastAsset.lastRun);
+        var big = empty.querySelector('.big');
+        var sub = empty.querySelector('.sub');
+        var gbtn = D.$('#btn-generate');
+        if (big) big.textContent = ready ? '图片已就绪，点下面生成' : '先放一张图进来';
+        if (sub) sub.textContent = ready
+          ? '生成 17 个光标大约 1 秒；生成后再挑风格、看效果、导出'
+          : '任意图片都行——它会自动抠图、裁切、挑风格、定热点。';
+        if (gbtn) gbtn.hidden = !ready;
+      }
+    }
     if (cv) cv.hidden = !has;
     if (has) DRAW.paintPreview(cv, slot.master, slot.hotspot, { size: cv.clientWidth || 360 });
 
@@ -1469,7 +1556,12 @@
   function applyTemplate() {
     var src = selectedSlot();
     var asset = assetById(src.assetId);
-    if (!asset || !asset.subject) { D.toast('先在当前槽位放一张角色图'); return; }
+    if (!asset || !asset.subject) {
+      // 手动生成模式下可能还没绑槽位：直接回退到最近上传的素材
+      var last = state.assets[state.assets.length - 1];
+      if (last && last.subject) asset = last;
+    }
+    if (!asset || !asset.subject) { D.toast('先放一张角色图'); return; }
     setStatus('正在合成 17 个模板光标…');
 
     S.SLOTS.forEach(function (def) {
@@ -1778,9 +1870,11 @@
     if (thumbUrl) cell.style.backgroundImage = 'url(' + thumbUrl + ')';
     var done = cells.querySelectorAll('.ai-cell.done, .ai-cell.failed').length;
     D.$('#ai-grid-count').textContent = done + '/' + cells.children.length;
+    try { setProgress(done / cells.children.length, 'AI 生成中 ' + done + '/' + cells.children.length); } catch (e) { /* ignore */ }
   }
 
-function aiGridFinish() {
+  function aiGridFinish() {
+    try { hideProgress(); } catch (e) { /* ignore */ }
     if (D.$('#btn-ai-cancel')) D.$('#btn-ai-cancel').hidden = true;
     if (D.$('#btn-ai-grid-close')) D.$('#btn-ai-grid-close').hidden = false;
   }
@@ -1797,7 +1891,12 @@ function aiGridFinish() {
   function applyAIPosesInner(opts) {
     var src = selectedSlot();
     var asset = assetById(src.assetId);
-    if (!asset || !asset.subject) { D.toast('先在当前槽位放一张角色图'); return; }
+    if (!asset || !asset.subject) {
+      // 手动生成模式下可能还没绑槽位：直接回退到最近上传的素材
+      var last = state.assets[state.assets.length - 1];
+      if (last && last.subject) asset = last;
+    }
+    if (!asset || !asset.subject) { D.toast('先放一张角色图'); return; }
     var base = gatewayBase();
     if (!base) {
       D.toast('没找到 AI 网关：本地请用 node server/gateway.js 启动后访问它给的地址');
@@ -1838,6 +1937,7 @@ function aiGridFinish() {
     }
 
     aiGridShow(tasks);
+    showProgress('AI 生成中 0/' + tasks.length);
     aiAbort = { stop: false, controllers: [] };
     var finished = 0;
     var cachedHits = 0;
@@ -2088,6 +2188,13 @@ if (r && r.error && tasks[i] && tasks[i].id) {
       D.$('#btn-ai-grid-close').addEventListener('click', function () { D.$('#ai-grid').hidden = true; });
     }
 
+    if (D.$('#btn-generate')) {
+      D.$('#btn-generate').addEventListener('click', function () {
+        var a = activeAsset() || state.assets[state.assets.length - 1];
+        generateAllSlots(a);
+      });
+    }
+
     if (D.$('#btn-demo')) {
       D.$('#btn-demo').addEventListener('click', function () { loadDemoCharacter(); });
     }
@@ -2262,7 +2369,11 @@ if (r && r.error && tasks[i] && tasks[i].id) {
       ok('跑完流水线', !!asset.subject && !!asset.lastRun);
       ok('背景分类正确', asset.analysis.background.kind === 'solid', 'kind=' + asset.analysis.background.kind);
       var autoBound = S.ORDER.filter(function (id) { return !!state.slots[id].master; }).length;
-      ok('导入后自动铺满 17 个槽位', autoBound === 17, 'bound=' + autoBound);
+      ok('上传后先不自动铺满（等用户点生成）', autoBound === 0, 'bound=' + autoBound);
+      return generateAllSlots(asset);
+    }).then(function () {
+      var genBound = S.ORDER.filter(function (id) { return !!state.slots[id].master; }).length;
+      ok('点「生成」后铺满 17 个槽位', genBound === 17, 'bound=' + genBound);
       var slot = state.slots.Arrow;
       ok('母版是 512', slot.master.w === 512 && slot.master.h === 512);
       ok('热点在母版范围内', slot.hotspot.x > 0 && slot.hotspot.x < 512 && slot.hotspot.y > 0 && slot.hotspot.y < 512,
@@ -2325,6 +2436,15 @@ if (r && r.error && tasks[i] && tasks[i].id) {
         return addFiles([f2]);
       }).then(function () {
         ok('第二张素材导入', state.assets.length === 2, 'assets=' + state.assets.length);
+        // 手动模式下：先把第二张绑到 Arrow，方便验证多帧
+        var a2 = state.assets[state.assets.length - 1];
+        var arrowSlot = state.slots.Arrow;
+        arrowSlot.assetId = a2.id;
+        arrowSlot.frames = [a2.id];
+        arrowSlot.style = JSON.parse(JSON.stringify(a2.lastRun.style));
+        arrowSlot.preset = a2.lastRun.preset;
+        arrowSlot.cache.clear();
+        applyMaster(arrowSlot);
 
         selectSlot('Arrow');
         var framesBefore = state.slots.Arrow.frames.length;

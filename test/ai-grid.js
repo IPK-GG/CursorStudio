@@ -72,6 +72,8 @@ function connect(url) {
   // 用示例角色，等铺满
   await c.send('Runtime.evaluate', { expression: "window.__AI_SKIP_CONFIRM__=true; window.__AI_NO_AUTOEXPORT__=true;" });
   await c.send('Runtime.evaluate', { expression: "document.getElementById('btn-demo').click()" });
+  await sleep(2000);
+  await c.send('Runtime.evaluate', { expression: "var g=document.getElementById('btn-generate'); if (g && !g.hidden) g.click();" });
   for (let i = 0; i < 120; i++) {
     await sleep(250);
     const r = await c.send('Runtime.evaluate', {

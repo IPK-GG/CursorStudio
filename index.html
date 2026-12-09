@@ -114,8 +114,14 @@
         </div>
         <div class="empty-stage" id="empty-stage" hidden>
           <div class="big">先放一张图进来</div>
-          <div>任意图片都行——它会自动抠图、裁切、挑风格、定热点。</div>
+          <div class="sub">任意图片都行——它会自动抠图、裁切、挑风格、定热点。</div>
+          <button class="btn primary gen-btn" id="btn-generate" type="button" hidden>生成 17 个光标</button>
         </div>
+      </div>
+
+      <div class="gen-progress" id="gen-progress" hidden>
+        <div class="bar"><i id="gen-fill"></i></div>
+        <span class="label" id="gen-label">0%</span>
       </div>
 
       <div class="sizes" id="sizes"></div>
@@ -306,6 +312,7 @@
     <div class="field">
       <label class="switch"><input type="checkbox" id="pref-autoexport"><span class="track"></span>生成完成后自动下载主题包</label>
       <label class="switch"><input type="checkbox" id="pref-strictfigure"><span class="track"></span>严格要求全身图（半身/头像会被拦截）</label>
+      <label class="switch"><input type="checkbox" id="pref-autogen"><span class="track"></span>上传后自动生成（跳过「生成」按钮）</label>
     </div>
     <div class="field">
       <label class="switch"><input type="checkbox" id="pref-animate"><span class="track"></span>多帧时自动播放预览</label>
