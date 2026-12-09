@@ -260,6 +260,50 @@ function startFakeProvider(port) {
     check('安全：同源 Origin 给 CORS', res.headers.get('access-control-allow-origin') === 'http://127.0.0.1:8800',
       String(res.headers.get('access-control-allow-origin')));
 
+    /* --------------------------- 8. 防跨站刷费用（无令牌的默认配置） */
+    const gwSec = startGateway(8801, 'mock', { AI_SKIP_KEY_FILE: '1', AI_CACHE: '0', AI_GATEWAY_TOKEN: '' });
+    children.push(gwSec);
+    await waitHealth(8801);
+    const poseBody = JSON.stringify({ image: PNG_1PX, pose: 'hold-front' });
+
+    res = await fetch('http://127.0.0.1:8801/api/pose', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'http://evil.example' }, body: poseBody
+    });
+    check('跨站：别的网站 Origin 的 POST 被拒', res.status === 403, String(res.status));
+
+    res = await fetch('http://127.0.0.1:8801/api/pose', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'null' }, body: poseBody
+    });
+    check('跨站：Origin null（沙箱 iframe）默认被拒', res.status === 403, String(res.status));
+
+    res = await fetch('http://127.0.0.1:8801/api/pose', {
+      method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: poseBody
+    });
+    check('跨站：text/plain（no-cors 简单请求）被拒', res.status === 415, String(res.status));
+
+    const rebind = await new Promise((resolve, reject) => {
+      const r = http.request({
+        host: '127.0.0.1', port: 8801, path: '/api/pose', method: 'POST',
+        headers: { Host: 'evil.example:8801', Origin: 'http://evil.example:8801', 'Content-Type': 'application/json' }
+      }, (rs) => { rs.resume(); resolve(rs.statusCode); });
+      r.on('error', reject);
+      r.end(poseBody);
+    });
+    check('跨站：DNS 重绑定（非本机 Host）被拒', rebind === 403, String(rebind));
+
+    res = await fetch('http://127.0.0.1:8801/api/pose', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'http://127.0.0.1:8801' }, body: poseBody
+    });
+    check('跨站：同源页面照常可用', res.ok, String(res.status));
+
+    const exitCode = await new Promise((resolve) => {
+      const c = startGateway(8802, 'qwen', { AI_SKIP_KEY_FILE: '1', AI_API_KEY: 'x', AI_GATEWAY_TOKEN: '' }, ['--host', '0.0.0.0']);
+      children.push(c);
+      const t = setTimeout(() => resolve('still-running'), 5000);
+      c.on('exit', (code) => { clearTimeout(t); resolve(code); });
+    });
+    check('对外监听 + 真实供应商 + 无令牌 → 拒绝启动', exitCode === 1, String(exitCode));
+
   } finally {
     children.forEach((c) => { try { c.kill('SIGKILL'); } catch (e) { /* ignore */ } });
     if (fake) fake.server.close();

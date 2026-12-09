@@ -520,10 +520,15 @@ async function callProviderInner(req) {
 
 const ALLOWED_ORIGINS = (process.env.AI_ALLOWED_ORIGINS || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean);
 
+const LOOPBACK = ['127.0.0.1', 'localhost', '::1'];
+
+// Origin: null 不只来自 file://，任何网站的沙箱 iframe 也会发 null，所以默认不放行
+const ALLOW_NULL_ORIGIN = process.env.AI_ALLOW_NULL_ORIGIN === '1';
+
 function originAllowed(req) {
   const origin = req.headers.origin;
   if (!origin) return false;                 // 非浏览器（curl/node）不需要 CORS
-  if (origin === 'null') return true;        // file:// 打开页面
+  if (origin === 'null') return ALLOW_NULL_ORIGIN;
   try {
     const o = new URL(origin);
     if (o.host === req.headers.host) return true;   // 同源
@@ -651,6 +656,28 @@ const server = http.createServer((req, res) => {
       lastError: state.lastError
     });
     return;
+  }
+
+  // 防跨站刷费用：浏览器发来的请求（带 Origin）必须是同源/白名单；
+  // POST 还必须是 application/json —— 这会强制跨站请求先走预检，no-cors 的「简单请求」进不来
+  if (url.pathname.indexOf('/api/') === 0 && req.method === 'POST') {
+    // 只监听本机时，Host 也必须是本机名：挡 DNS 重绑定（恶意域名解析到 127.0.0.1 后 Origin 与 Host 会"同源"）
+    if (LOOPBACK.indexOf(args.host) >= 0) {
+      const hostName = String(req.headers.host || '').replace(/:\d+$/, '').replace(/^\[|\]$/g, '').toLowerCase();
+      if (LOOPBACK.indexOf(hostName) < 0) {
+        sendJson(res, 403, { ok: false, error: '拒绝非本机 Host：' + req.headers.host });
+        return;
+      }
+    }
+    if (req.headers.origin && !originAllowed(req)) {
+      sendJson(res, 403, { ok: false, error: '拒绝跨站请求：' + req.headers.origin + '（可用 AI_ALLOWED_ORIGINS 放行）' });
+      return;
+    }
+    const ctype = String(req.headers['content-type'] || '').toLowerCase();
+    if (ctype.indexOf('application/json') !== 0) {
+      sendJson(res, 415, { ok: false, error: 'Content-Type 必须是 application/json' });
+      return;
+    }
   }
 
   if (url.pathname.indexOf('/api/') === 0 || url.pathname === '/stats') {
@@ -804,6 +831,13 @@ const server = http.createServer((req, res) => {
 
   serveStatic(res, args.root, req.url);
 });
+
+// 对外监听（非回环地址）且会真实计费时，必须设访问令牌，否则局域网/公网谁都能花你的钱
+if (LOOPBACK.indexOf(args.host) < 0 && PROVIDER !== 'mock' && !GATEWAY_TOKEN) {
+  console.error('拒绝启动：监听 ' + args.host + ' 且供应商为 ' + PROVIDER + '，但没有设置 AI_GATEWAY_TOKEN。');
+  console.error('请设置 AI_GATEWAY_TOKEN，或改用 --host 127.0.0.1。');
+  process.exit(1);
+}
 
 server.listen(args.port, args.host, () => {
   console.log('AI 网关：http://' + args.host + ':' + args.port);

@@ -68,6 +68,9 @@ services:
       AI_API_KEY: ${AI_API_KEY:-}
       AI_MODEL: ${AI_MODEL:-}
       AI_QUOTA: ${AI_QUOTA:-60}
+      # 对外监听 0.0.0.0：非 mock 供应商必须设令牌，否则网关拒绝启动
+      AI_GATEWAY_TOKEN: ${AI_GATEWAY_TOKEN:-}
+      AI_ALLOWED_ORIGINS: ${AI_ALLOWED_ORIGINS:-}
     volumes:
       - ./:/app:ro
     ports:

@@ -301,6 +301,7 @@
       asset.subject = result.subject;
       asset.hardMask = result.hardMask;
       asset.box = result.box;
+      asset.rev = (asset.rev || 0) + 1;
       asset.lastRun = result;
       state.lastRun = result;
       state.running = false;
@@ -338,13 +339,22 @@
       }
       targets.forEach(function (id) {
         var slot = state.slots[id];
+        // 同一素材重跑：保留它的模板（本地模板会按新主体重建）；换了素材：旧模板作废
+        var ownTemplate = slot.template && slot.assetId === asset.id;
         slot.assetId = asset.id;
         slot.frames = [asset.id];
         slot.style = clone(result.style);
         slot.preset = result.preset;
+        slot.styleVersion++;
         slot.hotspotMode = o.hotspotMode || S.byId(id).kind;
         slot.hotspotManual = false;
-        applyMaster(slot);
+        if (!ownTemplate) slot.template = null;
+        refreshSlot(slot, id);
+      });
+      // 其他用到这张素材的槽位：主体变了，也要重算
+      S.ORDER.forEach(function (id) {
+        var slot = state.slots[id];
+        if (targets.indexOf(id) < 0 && slot.frames.indexOf(asset.id) >= 0) refreshSlot(slot, id);
       });
       if (targets.length && targets.indexOf(state.selected) < 0) state.selected = targets[0];
 
@@ -380,7 +390,8 @@
    */
   function masterFor(slot, asset) {
     if (!asset || !asset.subject) return null;
-    var key = asset.id + '#' + slot.styleVersion;
+    // rev：素材重跑流水线（改抠图/容差）后主体会变，必须一起进缓存键
+    var key = asset.id + '@' + (asset.rev || 0) + '#' + slot.styleVersion;
     var hit = slot.cache.get(key);
     if (hit) return hit;
     var out = ST.render(asset.subject, slot.style, { master: MASTER });
@@ -447,6 +458,25 @@
     slot.hotspot = view ? view.hotspot : null;
     var first = frameView(slot, 0);
     slot.thumb = first ? P.resize(first.pixmap, 34, 34) : null;
+  }
+
+  /**
+   * 样式或主体变了之后重算槽位。
+   * 本地合成的模板（角色 + 符号）按新样式重建，符号不会丢；AI 出的模板角色不是 style 渲染的，原样保留。
+   */
+  function refreshSlot(slot, slotId) {
+    var asset = assetById(slot.frames[0]);
+    if (slot.template && slot.template.kind === 'local' && asset && asset.subject) {
+      slot.template = buildTemplateSlot(asset, slotId, slot.style);
+    }
+    applyMaster(slot);
+  }
+
+  /** 改样式的统一入口：版本号 +1 让渲染缓存失效；AI 模板无法套样式，改样式即回到普通渲染 */
+  function restyleSlot(slot, slotId) {
+    slot.styleVersion++;
+    if (slot.template && slot.template.kind !== 'local') slot.template = null;
+    refreshSlot(slot, slotId);
   }
 
   function renderAssets() {
@@ -941,10 +971,7 @@
     if (!slot.assetId) { D.toast('先给这个槽位绑定一张图'); return; }
     mutator(slot.style);
     slot.preset = null;
-    slot.template = null;   // 改了样式，模板合成就作废
-    slot.styleVersion++;
-    var asset = activeAsset();
-    applyMaster(slot);
+    restyleSlot(slot, state.selected);
     renderPreview();
     renderSizes();
     renderControls();
@@ -1140,8 +1167,7 @@
         slot.style = AG.applyOps(slot.style, styleOps);
         if (presetOp) slot.preset = presetOp.params.preset;
         else slot.preset = null;
-        var asset = assetById(slot.assetId);
-        if (asset && asset.subject) applyMaster(slot);
+        restyleSlot(slot, id);
       }
       special.forEach(function (op) {
         if (op.type === 'hotspot') {
@@ -1223,17 +1249,15 @@
         slot.hotspotManual = false;
         slot.hotspotMode = 'center';
         if (res.removeBackground === false) slot.rmbg = false;
-        var a = assetById(slot.assetId);
-        if (a && a.subject) {
+        restyleSlot(slot, state.selected);
+        // 热点按「主体框内归一化坐标」存，之后重画、导出都会用它（模板槽位的热点由符号决定，不覆盖）
+        if (res.hotspot && !slot.template && isFinite(res.hotspot.u) && isFinite(res.hotspot.v)) {
+          slot.hotspotUV = {
+            u: Math.min(1, Math.max(0, Number(res.hotspot.u))),
+            v: Math.min(1, Math.max(0, Number(res.hotspot.v)))
+          };
+          slot.hotspotManual = true;
           applyMaster(slot);
-          if (res.hotspot) {
-            var meta = slot.meta;
-            slot.hotspot = {
-              x: Math.round(meta.dx + res.hotspot.u * meta.dw),
-              y: Math.round(meta.dy + res.hotspot.v * meta.dh)
-            };
-            slot.hotspotManual = true;
-          }
         }
         renderSlots(); renderPreview(); renderSizes(); renderControls(); renderFacts();
         pushMessage('agent', '云端建议：' + (res.notes || '已套用它的风格判断') +
@@ -1245,10 +1269,11 @@
 
   /* ------------------------------------------------------------ 导出 */
 
+  /** 导出用的帧：必须和预览走同一个 frameView，模板槽位导出的才是「角色 + 符号」 */
   function frameMasters(slot) {
-    return slot.frames.map(function (aid) {
-      var m = masterFor(slot, assetById(aid));
-      return m ? m.pixmap : null;
+    return slot.frames.map(function (aid, i) {
+      var v = frameView(slot, i);
+      return v ? v.pixmap : null;
     }).filter(Boolean);
   }
 
@@ -1540,7 +1565,9 @@
   };
 
   /** 用一张 512 的角色位图，合成某个槽位（角色在后、符号在前） */
-  function buildTemplateSlotFromCharacter(charPixmap, slotId) {
+  var STICKER_CACHE = {};
+
+  function buildTemplateSlotFromCharacter(charPixmap, slotId, kind) {
     var glyphId = CS.glyphs.SLOT_GLYPH[slotId] || 'arrow';
     var canvas = document.createElement('canvas');
     canvas.width = canvas.height = 512;
@@ -1552,7 +1579,10 @@
     var gs = 460;
     var gx = 26;
     var gy = 6;
-    ctx.drawImage(glyphSticker(glyphId, gs), gx, gy);
+    // 贴纸只取决于符号和尺寸：缓存起来，拖滑杆时重建模板才不卡
+    var stickerKey = glyphId + '@' + gs;
+    if (!STICKER_CACHE[stickerKey]) STICKER_CACHE[stickerKey] = glyphSticker(glyphId, gs);
+    ctx.drawImage(STICKER_CACHE[stickerKey], gx, gy);
 
     var ch = 320;
     ctx.drawImage(DRAW.toCanvas(P.resize(charPixmap, ch, ch)), Math.round((512 - ch) / 2), 512 - ch - 8);
@@ -1560,6 +1590,7 @@
     var img = ctx.getImageData(0, 0, 512, 512);
     var hp = CS.glyphs.hotspot(glyphId);
     return {
+      kind: kind || 'ai',   // 'local'：角色由 style 渲染，可随样式重建；'ai'：角色来自 AI 出图
       pixmap: { w: 512, h: 512, data: new Uint8ClampedArray(img.data) },
       hotspot: { x: Math.round(gx + hp[0] * gs), y: Math.round(gy + hp[1] * gs) },
       uv: [hp[0], hp[1]]
@@ -1569,7 +1600,7 @@
   /** 单个槽位的合成结果：先把角色按 style 渲染，再叠符号 */
   function buildTemplateSlot(asset, slotId, style) {
     var charMaster = ST.render(asset.subject, style, { master: 512 }).pixmap;
-    return buildTemplateSlotFromCharacter(charMaster, slotId);
+    return buildTemplateSlotFromCharacter(charMaster, slotId, 'local');
   }
 
   /** 有失败槽位时显示「只重跑失败」按钮 */
@@ -1701,7 +1732,7 @@
             if (!slot) return;
             slot.assetId = asset.id;
             slot.frames = [asset.id];
-            slot.template = { pixmap: pix, hotspot: item.hotspot, uv: item.uv };
+            slot.template = { kind: 'ai', pixmap: pix, hotspot: item.hotspot, uv: item.uv };
             slot.cache.clear();
             applyMaster(slot);
           });
@@ -2412,7 +2443,27 @@ if (r && r.error && tasks[i] && tasks[i].id) {
         JSON.stringify(slot.hotspot));
       var stepsDone = state.steps.filter(function (s) { return s.status === 'done' || s.status === 'warn'; }).length;
       ok('六个步骤都有结论', stepsDone === 6, 'done=' + stepsDone);
-      return TH.buildEntries(slot.master, slot.hotspot, { encodePng: DRAW.encodePng });
+
+      // 回归：导出的帧必须就是预览看到的那张（之前导出的是不带符号的裸角色）
+      function pixSig(p) { var s = 0; for (var i = 0; i < p.data.length; i += 61) s = (s * 31 + p.data[i]) >>> 0; return s; }
+      var exported = frameMasters(slot);
+      ok('导出帧 = 预览图（含符号）', exported.length === 1 && pixSig(exported[0]) === pixSig(slot.master) && !!slot.template);
+
+      // 回归：一句话改稿要真的改到画面（之前只改参数、命中旧缓存）
+      var sigBefore = pixSig(slot.master);
+      handleCommand('加底板');
+      ok('改稿后预览真的变了，且符号还在', pixSig(slot.master) !== sigBefore && !!slot.template);
+      ok('改稿后导出也跟着变', pixSig(frameMasters(slot)[0]) === pixSig(slot.master));
+
+      // 回归：重跑抠图后不能拿到旧主体的缓存
+      var sigBeforeRerun = pixSig(slot.master);
+      var asset = state.assets[0];
+      return runPipeline(asset, { slotId: 'Arrow', rmbg: false, tol: slot.tol }).then(function () {
+        ok('关掉抠背景后预览更新', pixSig(slot.master) !== sigBeforeRerun);
+        return runPipeline(asset, { slotId: 'Arrow', rmbg: true, tol: slot.tol });
+      }).then(function () {
+        return TH.buildEntries(slot.master, slot.hotspot, { encodePng: DRAW.encodePng });
+      });
     }).then(function (bytes) {
       var dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
       ok('.cur 类型=2', dv.getUint16(2, true) === 2);
