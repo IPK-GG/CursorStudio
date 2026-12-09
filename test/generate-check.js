@@ -1,4 +1,4 @@
-﻿const port = Number(process.argv[2] || 9280);
+const port = Number(process.argv[2] || 9280);
 const url = process.argv[3] || 'http://127.0.0.1:8787/';
 (async () => {
   const list = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json();
@@ -37,14 +37,16 @@ const url = process.argv[3] || 'http://127.0.0.1:8787/';
   console.log((pass2 ? 'PASS' : 'FAIL') + ' 进度条出现并更新');
 
   await new Promise(r => setTimeout(r, 2500));
-  const done = await ev("JSON.stringify({bound:(function(){var a=window.CS_UI.app,b=0;for(var k in a.state.slots){if(a.state.slots[k].master)b++;}return b;})(),bar:!document.getElementById('gen-progress').hidden,status:(document.getElementById('status')||{}).textContent})");
+  const done = await ev("JSON.stringify({bound:(function(){var a=window.CS_UI.app,b=0;for(var k in a.state.slots){if(a.state.slots[k].master)b++;}return b;})(),tpl:(function(){var a=window.CS_UI.app,c=0;for(var k in a.state.slots){if(a.state.slots[k].template)c++;}return c;})(),bar:!document.getElementById('gen-progress').hidden,status:(document.getElementById('status')||{}).textContent})");
   console.log('完成后: ' + done);
   const f = JSON.parse(done);
   const pass3 = f.bound === 17;
   console.log((pass3 ? 'PASS' : 'FAIL') + ' 生成后 17 个槽位铺满');
+  const pass4 = f.tpl === 17;
+  console.log((pass4 ? 'PASS' : 'FAIL') + ' 生成的是「角色 + 符号」合成图 | tpl=' + f.tpl);
 
   if (errs.length) console.log('异常: ' + errs.join(' | '));
-  const ok = pass1 && pass2 && pass3 && errs.length === 0;
+  const ok = pass1 && pass2 && pass3 && pass4 && errs.length === 0;
   console.log(ok ? 'GEN-OK' : 'GEN-FAIL');
   process.exit(ok ? 0 : 1);
 })().catch(e => { console.error(e); process.exit(2); });

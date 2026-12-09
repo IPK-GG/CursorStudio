@@ -18,6 +18,7 @@
     aiPerSlot: true,
     autoExport: true,
     autoGenerate: false,
+    composeGlyph: true,
     strictFullBody: true,
     animate: true
   };

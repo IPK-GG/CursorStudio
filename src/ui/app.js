@@ -402,7 +402,7 @@
     // 模板合成的槽位：图不是 style 渲染出来的，直接用合成结果和它自己的热点
     if (slot.template) {
       return {
-        asset: assetById(slot.frames[0]),
+        asset: assetById(slot.frames[index] || slot.frames[0]),
         pixmap: slot.template.pixmap,
         meta: { master: 512, dx: 0, dy: 0, dw: 512, dh: 512 },
         uv: { u: slot.template.uv[0], v: slot.template.uv[1] },
@@ -580,6 +580,12 @@
         slot.hotspotManual = false;
         slot.hotspotMode = S.byId(id).kind;
         slot.hotspotUV = null;
+        // 默认成品 = 角色 + 该槽位的光标符号（与 AI 换姿势同一套合成）
+        if (!SET.prefs || SET.prefs.composeGlyph !== false) {
+          slot.template = buildTemplateSlot(a, id, style);
+        } else {
+          slot.template = null;
+        }
         applyMaster(slot);
         i++;
         setProgress(i / total, '生成中 ' + i + '/' + total);
@@ -823,6 +829,7 @@
       if (slot.frames.length >= 30) { D.toast('最多 30 帧'); return; }
       if (!asset.subject) { D.toast('这个素材还在处理，稍等一下'); return; }
       slot.frames.push(asset.id);
+      slot.template = null;   // 多帧时回到逐帧渲染
       state.frameIndex = slot.frames.length - 1;
       applyMaster(slot);
       renderPreview();
