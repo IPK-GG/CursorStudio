@@ -124,7 +124,7 @@ if (CACHE_ON) { try { fs.mkdirSync(CACHE_DIR, { recursive: true }); } catch (e) 
 function cacheKey(req) {
   var h = crypto.createHash('sha256');
   h.update(String(req.image || ''));
-  h.update('|' + (req.pose || '') + '|' + (req.hint || ''));
+  h.update('|' + PROMPT_VERSION + '|' + (req.pose || '') + '|' + (req.hint || ''));
   h.update('|' + PROVIDER + '|' + (MODEL || defaultModel()));
   return h.digest('hex').slice(0, 32);
 }
@@ -155,27 +155,51 @@ const MIME = {
 
 /* ------------------------------------------------------------ 提示词设计 */
 
+/**
+ * 每个光标一个"动作"：角色用肢体表达这个光标的含义（参考奶蛙光标那种"角色在演光标"的做法）。
+ * 光标符号本身由前端精确合成（热点要准），所以这里明确要求模型不要画符号，只改动作。
+ */
 const POSE_TEXT = {
-  'hold-left': 'The character stands with both hands slightly raised to the LEFT, palms open and empty',
-  'hold-right': 'The character stands with both hands slightly raised to the RIGHT, palms open and empty',
-  'hold-top': 'The character raises both hands above its head, palms open and empty',
-  'hold-front': 'The character stands facing the viewer with both arms slightly bent in front of the chest, hands open and empty',
-  'push-forward': 'The character leans forward in an energetic stance, both hands raised as if cheering, hands empty',
-  'side-by-side': 'The character stands beside and supports a large object with one arm, body turned slightly'
+  Arrow: 'cheerfully pointing up and to the upper-left with one index finger, the other hand on the hip',
+  Help: 'tilting the head with a puzzled, curious face, scratching the head with one hand',
+  AppStarting: 'busily jogging in place, arms pumping, determined but happy face',
+  Wait: 'sitting cross-legged and yawning sleepily, holding a small cup of tea, patiently waiting',
+  Crosshair: 'squinting one eye and framing something with both hands (fingers forming a small rectangle), very focused',
+  IBeam: 'reading an open book held in both hands, calm and focused',
+  NWPen: 'holding a big pencil in one hand as if writing in the air, concentrating',
+  No: 'crossing both forearms into a big X in front of the chest, stern refusing face',
+  SizeNS: 'stretching tall: one arm straight up above the head, the other arm straight down along the body',
+  SizeWE: 'arms stretched out wide to both sides, perfectly horizontal, like a T-pose',
+  SizeNWSE: 'body leaning diagonally, one arm reaching to the upper-left and the other to the lower-right',
+  SizeNESW: 'body leaning diagonally, one arm reaching to the upper-right and the other to the lower-left',
+  SizeAll: 'pushing forward with both palms as if moving a heavy box, legs braced',
+  UpArrow: 'raising one arm straight up and pointing at the sky, the other hand on the hip',
+  Hand: 'reaching forward with one hand, index finger extended as if tapping a button, curious face',
+  Pin: 'holding an unfolded paper map with both hands, looking around like an explorer',
+  Person: 'waving hello with one hand, big friendly smile',
+  // 旧的 6 个通用姿势（"省钱模式"仍在用）
+  'hold-left': 'both hands slightly raised to the left, palms open and empty',
+  'hold-right': 'both hands slightly raised to the right, palms open and empty',
+  'hold-top': 'both hands raised above the head, palms open and empty',
+  'hold-front': 'standing facing the viewer, both arms slightly bent in front of the chest, hands open and empty',
+  'push-forward': 'leaning forward energetically, both hands raised as if cheering',
+  'side-by-side': 'standing with body turned slightly, one arm stretched out to the side'
 };
+
+/** 提示词改了就换版本号，旧缓存自动失效 */
+const PROMPT_VERSION = 'p3';
 
 function buildPrompt(pose, style, hint) {
   const p = POSE_TEXT[pose] || POSE_TEXT['hold-front'];
-  const s = style || 'cute chibi sticker, thick white outline, soft drop shadow, flat pastel shading';
   return [
-    'Turn the character in the reference image into a sticker.',
-    'Keep the same character design, colors, hair and outfit. Do not add new characters.',
-    p + ', facing the viewer.',
-    s + '.',
-    'IMPORTANT: do NOT draw any cursor arrow, mouse pointer, I-beam, hand icon, hourglass, sign, board or prop.',
-    'Hands must be EMPTY and visible; no white board, no placard, no object in front of the body.',
-    'Transparent background, centered, full body, square composition, 1024x1024.'
-  ].join(' ');
+    'Edit the reference image. Keep EXACTLY the same character: same face, hairstyle, hair color, outfit, accessories, colors and chibi proportions.',
+    'Change ONLY the pose and expression: the character is ' + p + '.',
+    'Full body visible from head to feet, centered, the character fills about 85% of the image height.',
+    style ? String(style).slice(0, 200) + '.' : 'Same cute chibi art style as the reference, clean line art, soft shading.',
+    'Plain solid pure white background. No scenery, no floor shadow, no text, no frame, no border, no outline sticker effect.',
+    'Do NOT draw any mouse cursor, arrow icon, hourglass, UI symbol or extra character.',
+    hint ? String(hint).slice(0, 200) : ''
+  ].filter(Boolean).join(' ');
 }
 
 /* ------------------------------------------------------------------ 供应商 */
@@ -570,7 +594,8 @@ async function callModelscope(req) {
   } catch (e) { /* ignore */ }
   if (!taskId) throw new Error('ModelScope 没返回 task_id：' + submitText.slice(0, 200));
 
-  const deadline = Date.now() + 300000;
+  const MS_TIMEOUT = Number(process.env.AI_MS_TIMEOUT_MS || 600000);
+  const deadline = Date.now() + MS_TIMEOUT;
   while (Date.now() < deadline) {
     await sleep(2500);
     const poll = await fetch(base + '/v1/tasks/' + encodeURIComponent(taskId), {
@@ -590,12 +615,12 @@ async function callModelscope(req) {
       if (!first) throw new Error('ModelScope 成功但没返回图片');
       return [{ mime: 'image/png', dataUrl: await imageFromAny(typeof first === 'string' ? first : first.url) }];
     }
-    if (status && status !== 'RUNNING' && status !== 'PENDING') console.log('  ModelScope 状态：' + status + ' 已等 ' + Math.round((Date.now() - deadline + 300000) / 1000) + 's');
+    if (status && status !== 'RUNNING' && status !== 'PENDING') console.log('  ModelScope 状态：' + status + ' 已等 ' + Math.round((Date.now() - deadline + MS_TIMEOUT) / 1000) + 's');
     if (status === 'FAILED' || status === 'FAIL') {
       throw new Error('ModelScope 任务失败：' + (j.error || j.message || pollText.slice(0, 200)));
     }
   }
-  throw new Error('ModelScope 超时（5 分钟）');
+  throw new Error('ModelScope 超时（排队 ' + Math.round(MS_TIMEOUT / 60000) + ' 分钟仍未出图）');
 }
 
 async function callProvider(req) {
@@ -663,6 +688,18 @@ function failUpstream(res, e, started) {
       error: '上游限流：该模型每分钟配额很低，已自动重试仍失败。请等 1 分钟再点「只重跑失败」，已成功的不会重复计费。',
       ms: Date.now() - started
     });
+    return;
+  }
+  if (/超时|timeout/i.test(msg)) {
+    sendJson(res, 504, {
+      ok: false,
+      error: '上游排队太久没出图（' + msg + '）。魔搭免费额度高峰期要排队，过几分钟点「重试失败的」即可，已成功的不会重做。',
+      ms: Date.now() - started
+    });
+    return;
+  }
+  if (/HTTP 401|HTTP 403|Unauthorized|invalid.*token/i.test(msg)) {
+    sendJson(res, 502, { ok: false, error: '上游拒绝了密钥（' + msg.slice(0, 80) + '）。检查 .secrets 里的 Token 是否过期，改完重启网关。', ms: Date.now() - started });
     return;
   }
   sendJson(res, 502, { ok: false, error: msg, ms: Date.now() - started });

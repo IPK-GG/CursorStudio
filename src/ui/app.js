@@ -33,6 +33,7 @@
     steps: [],
     running: false,
     aiFailed: [],
+    aiRun: null,   // AI 换动作的进度/失败信息，空状态据此显示"正在生成"或"为什么失败 + 怎么办"
     lastRun: null,
     playing: true,
     frameIndex: 0
@@ -644,15 +645,47 @@
         var big = empty.querySelector('.big');
         var sub = empty.querySelector('.sub');
         var gbtn = D.$('#btn-generate');
-        if (big) big.textContent = ready ? '图片已就绪，点下面生成' : '先放一张图进来';
-        if (sub) sub.textContent = ready
-          ? '生成 17 个光标大约 1 秒；生成后再挑风格、看效果、导出'
-          : '任意图片都行——它会自动抠图、裁切、挑风格、定热点。';
-        if (gbtn) gbtn.hidden = !ready;
+        var run = state.aiRun;
+        var mode = !ready ? 'none' : (run && run.running) ? 'running' : (run && run.failed.length) ? 'failed' : 'ready';
+        empty.dataset.mode = mode;
         var gai = D.$('#btn-generate-ai');
-        if (gai) gai.hidden = !ready;
         var ghint = D.$('#gen-hint');
-        if (ghint) ghint.hidden = !ready;
+        var errBox = D.$('#ai-error');
+        if (errBox) errBox.hidden = mode !== 'failed';
+        if (mode === 'running') {
+          if (big) big.textContent = 'AI 正在给每个光标换动作… ' + run.done + '/' + run.total;
+          if (sub) sub.textContent = '每张要排队几十秒到几分钟，完成一个右边就亮一个。期间别关网关窗口、别让电脑休眠。';
+        } else if (mode === 'failed') {
+          var ex = explainAiError(run.error);
+          if (big) big.textContent = run.done
+            ? 'AI 生成了 ' + run.done + ' 个，还有 ' + run.failed.length + ' 个没成功'
+            : 'AI 生成没成功';
+          if (sub) sub.textContent = '';
+          D.$('#ai-error-why').textContent = ex.why;
+          var todo = D.$('#ai-error-todo');
+          todo.innerHTML = '';
+          ex.todo.forEach(function (t) { todo.appendChild(D.el('li', { text: t })); });
+          var raw = D.$('#ai-error-raw');
+          if (raw) { raw.textContent = run.error || ''; raw.hidden = !run.error; }
+        } else {
+          if (big) big.textContent = ready ? '图片已就绪，点下面生成' : '先放一张图进来';
+          if (sub) sub.textContent = ready
+            ? '本地生成约 1 秒；AI 会按每个光标的含义给角色换动作（慢一些）'
+            : '任意图片都行——它会自动抠图、裁切、挑风格、定热点。';
+        }
+        if (gbtn) {
+          gbtn.hidden = !ready || mode === 'running';
+          gbtn.textContent = mode === 'failed' ? '先用本地生成（免费）' : '生成 17 个（本地 · 免费）';
+          gbtn.classList.toggle('primary', mode !== 'failed');
+        }
+        if (gai) {
+          gai.hidden = !ready || mode === 'running';
+          gai.textContent = mode === 'failed'
+            ? '重试失败的 ' + run.failed.length + ' 个（' + aiCostText(run.failed.length) + '）'
+            : 'AI 换 17 个动作（' + aiCostText(17) + '）';
+          gai.classList.toggle('primary', mode === 'failed');
+        }
+        if (ghint) ghint.hidden = !ready || mode !== 'ready';
       }
     }
     if (cv) cv.hidden = !has;
@@ -1482,49 +1515,38 @@
 
   /** 画一个「深色符号 + 白色贴纸边 + 投影」的贴纸 */
   function glyphSticker(glyphId, size) {
-    // 1) 画深色符号
-    var c = document.createElement('canvas');
-    c.width = c.height = size;
-    var g = c.getContext('2d');
-    g.fillStyle = '#2b2b33';
-    g.strokeStyle = '#2b2b33';
-    g.lineWidth = Math.max(2, size * 0.02);
-    CS.glyphs.draw(g, glyphId, size, 'fill');
-
-    var src = g.getImageData(0, 0, size, size).data;
-    var n = size * size;
-    var mask = new Uint8Array(n);
-    for (var i = 0; i < n; i++) mask[i] = src[i * 4 + 3];
-
-    // 2) 模糊 alpha 后阈值化 = 近似几何膨胀（边缘带抗锯齿）
-    var rimR = Math.max(3, Math.round(size * 0.05));
-    var soft = P.blurMask(mask, size, size, Math.max(2, Math.round(rimR * 0.8)));
-    var ring = new Uint8Array(n);
-    for (var j = 0; j < n; j++) {
-      var t = (soft[j] / 255 - 0.30) / 0.22;
-      t = t < 0 ? 0 : (t > 1 ? 1 : t);
-      ring[j] = Math.round(255 * t);
+    // 经典光标配色：白色本体 + 深色描边 + 淡投影。深色衣服的角色压在上面也分得清
+    function silhouette(color) {
+      var c = document.createElement('canvas');
+      c.width = c.height = size;
+      var g = c.getContext('2d');
+      g.fillStyle = color;
+      g.strokeStyle = color;
+      g.lineWidth = Math.max(2, size * 0.022);
+      g.lineCap = 'round';
+      g.lineJoin = 'round';
+      CS.glyphs.draw(g, glyphId, size, 'fill');
+      return c;
     }
-
-    // 3) 投影：把描边层再糊一点，垫在下面
-    var sb = P.blurMask(ring, size, size, Math.max(2, Math.round(size * 0.025)));
-
-    // 4) 合成：投影(黑) → 白边 → 深色本体
-    var out = new Uint8ClampedArray(n * 4);
-    for (var k = 0; k < n; k++) {
-      var sh = (sb[k] / 255) * 0.38;
-      var rg = ring[k] / 255;
-      var mk = mask[k] / 255;
-      var alpha = 1 - (1 - sh) * (1 - rg) * (1 - mk);
-      var r = 0, gg = 0, b = 0;
-      if (mk > 0.02) { r = 43; gg = 43; b = 51; }
-      else if (rg > 0.02) { r = 255; gg = 255; b = 255; }
-      out[k * 4] = r;
-      out[k * 4 + 1] = gg;
-      out[k * 4 + 2] = b;
-      out[k * 4 + 3] = Math.round(alpha * 255);
+    var dark = silhouette('#2b2b33');
+    var white = silhouette('#ffffff');
+    var out = document.createElement('canvas');
+    out.width = out.height = size;
+    var o = out.getContext('2d');
+    // 描边：把深色剪影绕一圈平移叠画 = 几何膨胀
+    var r = Math.max(2, Math.round(size * 0.022));
+    o.save();
+    o.shadowColor = 'rgba(0,0,0,.28)';
+    o.shadowBlur = Math.round(size * 0.03);
+    o.shadowOffsetY = Math.round(size * 0.012);
+    o.drawImage(dark, 0, 0);
+    o.restore();
+    for (var a = 0; a < 24; a++) {
+      var t = a / 24 * Math.PI * 2;
+      o.drawImage(dark, Math.round(Math.cos(t) * r), Math.round(Math.sin(t) * r));
     }
-    return DRAW.toCanvas({ w: size, h: size, data: out });
+    o.drawImage(white, 0, 0);
+    return out;
   }
 
   /** AI 出图是白底 JPEG：合成前先抠底，否则会叠出一个大白块 */
@@ -1573,17 +1595,21 @@
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
 
-    // 符号在后当背景，角色在前（"站在符号前面"）
-    var gs = 460;
-    var gx = 26;
-    var gy = 6;
+    // 符号缩到左上（热点所在），角色放大站在右下、压住符号一角——像"抱着光标"
+    var gs = 300;
+    var gx = 8;
+    var gy = 8;
     // 贴纸只取决于符号和尺寸：缓存起来，拖滑杆时重建模板才不卡
     var stickerKey = glyphId + '@' + gs;
     if (!STICKER_CACHE[stickerKey]) STICKER_CACHE[stickerKey] = glyphSticker(glyphId, gs);
     ctx.drawImage(STICKER_CACHE[stickerKey], gx, gy);
 
-    var ch = 320;
-    ctx.drawImage(DRAW.toCanvas(P.resize(charPixmap, ch, ch)), Math.round((512 - ch) / 2), 512 - ch - 8);
+    // 先按不透明区域裁掉留白，角色才能真正放大
+    var bb = alphaBox(charPixmap);
+    var cc = DRAW.toCanvas(charPixmap);
+    var k = Math.min(400 / bb.h, 330 / bb.w);
+    var cw = Math.round(bb.w * k), chh = Math.round(bb.h * k);
+    ctx.drawImage(cc, bb.x, bb.y, bb.w, bb.h, 512 - cw - 6, 512 - chh - 4, cw, chh);
 
     var img = ctx.getImageData(0, 0, 512, 512);
     var hp = CS.glyphs.hotspot(glyphId);
@@ -1593,6 +1619,18 @@
       hotspot: { x: Math.round(gx + hp[0] * gs), y: Math.round(gy + hp[1] * gs) },
       uv: [hp[0], hp[1]]
     };
+  }
+
+  /** 不透明像素的外框（找不到就返回整张） */
+  function alphaBox(pix) {
+    var w = pix.w, h = pix.h, d = pix.data, x0 = w, y0 = h, x1 = -1, y1 = -1;
+    for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
+      if (d[(y * w + x) * 4 + 3] > 24) {
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      }
+    }
+    if (x1 < 0) return { x: 0, y: 0, w: w, h: h };
+    return { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
   }
 
   /** 单个槽位的合成结果：先把角色按 style 渲染，再叠符号 */
@@ -1607,7 +1645,7 @@
     if (!btn) return;
     var n = (state.aiFailed || []).length;
     btn.hidden = n === 0;
-    btn.textContent = '只重跑失败（' + n + ' 个，约 ¥' + (n * 0.5).toFixed(1) + '）';
+    btn.textContent = '只重跑失败（' + n + ' 个，' + aiCostText(n) + '）';
   }
   /** 用当前槽位的角色，一次生成 17 个「角色 + 符号」光标 */
   function applyTemplate() {
@@ -1810,6 +1848,16 @@
 
   var aiInfo = null;
 
+  /** 每张价格：网关说 0 就是免费额度（魔搭），没连上时按 ¥0.5 估 */
+  function aiPrice() {
+    return aiInfo && aiInfo.pricePerImage != null ? Number(aiInfo.pricePerImage) : 0.5;
+  }
+  function aiCostText(n) {
+    if (!aiInfo) return '按次计费';
+    var per = aiPrice();
+    return per > 0 ? '约 ¥' + (n * per).toFixed(1) : '免费额度';
+  }
+
   /** 请求头：带上可选的网关令牌 */
   function gatewayHeaders() {
     var h = { 'Content-Type': 'application/json' };
@@ -1824,10 +1872,8 @@
       if (!j || j.status !== 'ok') return;
       aiInfo = j;
       var btn = D.$('#btn-ai-pose');
-      if (btn && !btn.disabled) {
-        var per = Number(j.pricePerImage || 0.5);
-        btn.textContent = 'AI 换姿势（17 次 ≈ ¥' + (17 * per).toFixed(1) + '）';
-      }
+      if (btn && !btn.disabled) btn.textContent = 'AI 换姿势（17 次 · ' + aiCostText(17) + '）';
+      renderPreview();
       var spendInfo = (j.todaySpend != null)
         ? ' · 今日 ¥' + Number(j.todaySpend || 0).toFixed(1) + (j.dailyBudget ? '/' + Number(j.dailyBudget).toFixed(1) : '')
         : '';
@@ -1950,6 +1996,44 @@
     aiGridFinish();
   }
 
+  /** 生成期间别让电脑睡眠/挂起网络（否则请求会 ERR_NETWORK_IO_SUSPENDED） */
+  var wakeLock = null;
+  function keepAwake(on) {
+    try {
+      if (on && !wakeLock && navigator.wakeLock) {
+        navigator.wakeLock.request('screen').then(function (l) { wakeLock = l; }).catch(function () { /* 不支持就算了 */ });
+      } else if (!on && wakeLock) {
+        wakeLock.release(); wakeLock = null;
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  /** 把上游报错翻译成：为什么 + 怎么办 */
+  function explainAiError(msg) {
+    msg = String(msg || '');
+    if (/超时|排队|timeout|504/i.test(msg)) return {
+      why: '模型那边排队太久，没在时限内出图（免费额度高峰期常见）。',
+      todo: ['过几分钟点「重试失败的」，已成功的不会重做', '或先用本地生成，之后再补 AI 版']
+    };
+    if (/^fetch failed|ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT/i.test(msg)) return {
+      why: '网关连不上模型服务（魔搭/百炼）：可能是断网、代理/VPN 拦截，或对方服务临时故障。',
+      todo: ['检查网络和代理设置', '稍后点「重试失败的」']
+    };
+    if (/Failed to fetch|NetworkError|SUSPENDED|网络|aborted/i.test(msg)) return {
+      why: '浏览器和网关之间的连接断了：多半是电脑休眠、合盖，或网关窗口被关掉。',
+      todo: ['确认「启动.cmd」那个黑窗口还开着', '生成期间别让电脑休眠，然后点「重试失败的」']
+    };
+    if (/429|限流|Throttling|配额|额度|Quota/i.test(msg)) return {
+      why: '模型限流或额度用完了。',
+      todo: ['等 1 分钟后点「重试失败的」', '如果是今日额度用完，明天再来或换个模型']
+    };
+    if (/密钥|Token|401|403|没有配置/i.test(msg)) return {
+      why: '模型服务不认这个密钥。',
+      todo: ['检查 .secrets 里的 Token 是否有效', '改完重启网关再试']
+    };
+    return { why: msg ? msg.slice(0, 160) : '原因未知。', todo: ['点「重试失败的」再试一次', '还不行就先用本地生成'] };
+  }
+
   function applyAIPosesInner(opts) {
     var src = selectedSlot();
     var asset = assetById(src.assetId);
@@ -1971,11 +2055,10 @@
     var label = perSlot ? 'AI 换姿势（17 次调用）' : 'AI 换姿势（6 次调用）';
     if (btn) { btn.disabled = true; btn.textContent = 'AI 重画中…'; }
 
-    var per = aiInfo && aiInfo.pricePerImage ? Number(aiInfo.pricePerImage) : 0.5;
     var n0 = (typeof window !== 'undefined' && window.__AI_ONLY__ && window.__AI_ONLY__.length) ? window.__AI_ONLY__.length : (perSlot ? S.ORDER.length : 6);
     if (typeof window === 'undefined' || !window.__AI_SKIP_CONFIRM__) {
       var okGo = window.confirm('将调用 ' + n0 + ' 次 ' + ((aiInfo && aiInfo.model) || '图像模型') + '，' +
-        '预计约 ¥' + (n0 * per).toFixed(1) + '。\n\n继续即表示：你确认拥有这张图的使用权，生成结果仅作个人使用。');
+        '费用：' + aiCostText(n0) + '。\n\n继续即表示：你确认拥有这张图的使用权，生成结果仅作个人使用。');
       if (!okGo) { D.toast('已取消，没有产生费用'); return; }
     }
 
@@ -1986,11 +2069,9 @@
     var tasks;
     if (perSlot) {
       tasks = taskIds.map(function (id) {
-        var glyphId = CS.glyphs.SLOT_GLYPH[id] || 'arrow';
         return {
           id: id,
-          pose: POSE_BY_SLOT[id] || 'hold-front',
-          hint: 'Full body, centered, standing upright, hands empty and slightly apart.'
+          pose: id   // 网关按槽位 id 选"演这个光标"的动作
         };
       });
     } else {
@@ -1999,6 +2080,9 @@
     }
 
     aiGridShow(tasks);
+    state.aiRun = { running: true, done: 0, total: tasks.length, failed: [], error: '' };
+    keepAwake(true);
+    renderPreview();
     showProgress('AI 生成中 0/' + tasks.length);
     aiAbort = { stop: false, controllers: [] };
     var finished = 0;
@@ -2050,6 +2134,7 @@
         });
       }).then(function (pix) {
         finished++;
+        if (state.aiRun) { state.aiRun.done = finished; renderPreview(); }
         aiCellUpdate(task.id || task.pose, 'done', thumbFromPixmap(pix));
         setStatus('AI 重画中：' + finished + '/' + tasks.length + (task.id ? '：' + ((S.byId(task.id) || {}).label || task.id) : '：' + task.pose));
         return pix;
@@ -2062,6 +2147,7 @@
 if (r && r.error && tasks[i] && tasks[i].id) {
           var msg = String((r.error && r.error.message) || r.error);
           if (msg.indexOf('已取消') < 0 && (r.error.name || '') !== 'AbortError') {
+            if (state.aiRun) state.aiRun.error = msg;
             pushMessage('agent', ((S.byId(tasks[i].id) || {}).label || tasks[i].id) + ' 失败：' + msg.slice(0, 140));
           }
         }
@@ -2093,6 +2179,13 @@ if (r && r.error && tasks[i] && tasks[i].id) {
         tasks.forEach(function (t, i) { if (results[i] && !results[i].error) byPose[t.pose] = results[i]; });
         var fallback = byPose['hold-front'] || byPose[Object.keys(byPose)[0]];
         if (!fallback) {
+          state.aiRun = { running: false, done: 0, total: tasks.length, failed: S.ORDER.slice(),
+            error: (state.aiRun && state.aiRun.error) || '' };
+          state.aiFailed = S.ORDER.slice();
+          keepAwake(false);
+          aiGridFinish();
+          updateAiRetryButton();
+          renderPreview();
           setStatus('AI 一个姿势都没成功', true);
           if (btn) { btn.disabled = false; btn.textContent = label; }
           return;
@@ -2124,6 +2217,10 @@ if (r && r.error && tasks[i] && tasks[i].id) {
       aiGridFinish();
       if (aiAbort) { aiAbort.stop = true; aiAbort = null; }
       state.aiFailed = wasCancelled ? [] : failed.slice();
+      state.aiRun = { running: false, done: applied, total: tasks.length, failed: state.aiFailed.slice(),
+        error: (state.aiRun && state.aiRun.error) || '' };
+      keepAwake(false);
+      renderPreview();
       saveGeneration(imageHash(asset.pixmap));
       updateAiRetryButton();
       if (wasCancelled) {
@@ -2138,10 +2235,13 @@ if (r && r.error && tasks[i] && tasks[i].id) {
       if (btn) { btn.disabled = false; btn.textContent = label; }
 
       var skipExport = (typeof window !== 'undefined' && window.__AI_NO_AUTOEXPORT__);
-      if (!skipExport && (!SET.prefs || SET.prefs.autoExport !== false)) {
+      if (!skipExport && applied && !failed.length && !wasCancelled && (!SET.prefs || SET.prefs.autoExport !== false)) {
         setTimeout(function () { exportTheme(); }, 700);
       }
     }).catch(function (e) {
+      state.aiRun = { running: false, done: 0, total: tasks.length, failed: taskIds.slice(), error: e.message };
+      keepAwake(false);
+      renderPreview();
       setStatus('AI 换姿势失败：' + e.message, true);
       if (btn) { btn.disabled = false; btn.textContent = label; }
     });
@@ -2251,7 +2351,11 @@ if (r && r.error && tasks[i] && tasks[i].id) {
     }
 
     if (D.$('#btn-generate-ai')) {
-      D.$('#btn-generate-ai').addEventListener('click', function () { applyAIPoses(); });
+      D.$('#btn-generate-ai').addEventListener('click', function () {
+        var run = state.aiRun;
+        if (run && !run.running && run.failed.length) applyAIPoses({ only: run.failed.slice() });
+        else applyAIPoses();
+      });
     }
 
     if (D.$('#btn-generate')) {
@@ -2378,6 +2482,8 @@ if (r && r.error && tasks[i] && tasks[i].id) {
 
     window.addEventListener('hashchange', route);
     route();
+    // 读网关信息（价格/模型），按钮上才能显示「免费额度」还是「约 ¥x」
+    if (location.protocol.indexOf('http') === 0) withGatewayInfo().then(function () { renderPreview(); updateAiRetryButton(); });
 
     // 自检入口按环境开关：生产环境关闭
     var envCfg = cfg || (window.CS.env ? window.CS.env.get() : null);

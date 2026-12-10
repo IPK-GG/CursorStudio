@@ -119,11 +119,17 @@
           </div>
           <div class="big">先放一张图进来</div>
           <div class="sub">任意图片都行——它会自动抠图、裁切、挑风格、定热点。</div>
+          <div class="ai-error" id="ai-error" hidden>
+            <p class="why"><b>为什么：</b><span id="ai-error-why"></span></p>
+            <p class="todo-title"><b>怎么办：</b></p>
+            <ol id="ai-error-todo"></ol>
+            <details><summary>原始报错</summary><code id="ai-error-raw"></code></details>
+          </div>
           <div class="gen-actions">
             <button class="btn primary gen-btn" id="btn-generate" type="button" hidden>生成 17 个（本地 · 免费）</button>
-            <button class="btn gen-btn" id="btn-generate-ai" type="button" hidden>AI 换 17 个姿势（约 ¥8.5）</button>
+            <button class="btn gen-btn" id="btn-generate-ai" type="button" hidden>AI 换 17 个动作</button>
           </div>
-          <p class="gen-hint" id="gen-hint" hidden>本地生成：同一张图 + 符号，免费；AI：17 个不同姿势，按次计费。</p>
+          <p class="gen-hint" id="gen-hint" hidden>本地：同一张图 + 符号；AI：角色按每个光标的含义摆不同动作。</p>
         </div>
       </div>
 

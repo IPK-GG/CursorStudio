@@ -715,6 +715,22 @@ html[data-theme="dark"] .env-badge { color: #0d1f14; }
 .gen-actions { display: flex; gap: 10px; align-items: center; margin-top: 16px; flex-wrap: wrap; justify-content: center; }
 .gen-btn { height: 42px; padding: 0 20px; font-size: 14px; border-radius: var(--radius-md); }
 .gen-hint { margin-top: 8px; font-size: 11.5px; color: var(--faint); }
+/* AI 失败：为什么 + 怎么办 */
+.ai-error {
+  margin-top: 14px; max-width: 460px; text-align: left;
+  padding: 14px 16px; border-radius: 12px;
+  background: color-mix(in srgb, var(--danger, #e5484d) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--danger, #e5484d) 30%, transparent);
+  font-size: 13px; line-height: 1.6; color: var(--ink);
+}
+.ai-error p { margin: 0; }
+.ai-error .todo-title { margin-top: 8px; }
+.ai-error ol { margin: 2px 0 0; padding-left: 20px; }
+.ai-error details { margin-top: 8px; font-size: 11.5px; color: var(--faint); }
+.ai-error summary { cursor: pointer; }
+.ai-error code { display: block; margin-top: 4px; white-space: pre-wrap; word-break: break-all; font-size: 11px; }
+.empty-stage[data-mode="running"] .empty-art { animation: cs-pulse 1.4s ease-in-out infinite; }
+@keyframes cs-pulse { 50% { opacity: .45; transform: scale(.94); } }
 
 .gen-progress {
   display: flex;
