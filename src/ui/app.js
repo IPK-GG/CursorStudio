@@ -1785,12 +1785,17 @@
     return new Promise(function (resolve) {
       var img = new Image();
       img.onload = function () {
+        var s = size || 512;
         var c = document.createElement('canvas');
-        c.width = c.height = size;
+        c.width = c.height = s;
         var ctx = c.getContext('2d');
-        ctx.drawImage(img, 0, 0, size, size);
-        var data = ctx.getImageData(0, 0, size, size);
-        resolve({ w: size, h: size, data: new Uint8ClampedArray(data.data) });
+        // 等比缩放 + 居中，避免非方图被拉伸变形
+        var k = Math.min(s / img.width, s / img.height);
+        var w = Math.max(1, Math.round(img.width * k));
+        var h = Math.max(1, Math.round(img.height * k));
+        ctx.drawImage(img, Math.round((s - w) / 2), Math.round((s - h) / 2), w, h);
+        var data = ctx.getImageData(0, 0, s, s);
+        resolve({ w: s, h: s, data: new Uint8ClampedArray(data.data) });
       };
       img.onerror = function () { resolve(null); };
       img.src = dataUrl;

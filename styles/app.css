@@ -664,6 +664,7 @@ html[data-theme="dark"] .env-badge { color: #0d1f14; }
 .stage-body {
   position: relative;
   display: flex;
+  flex-direction: column;   /* 竖排：画布隐藏时它的外框高度为 0，不会把空状态挤偏 */
   align-items: center;
   justify-content: center;
   min-height: 420px;

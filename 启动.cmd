@@ -8,11 +8,11 @@ echo   Cursor Studio  AI 换姿势（本地模式）
 echo ==========================================
 echo.
 
-if exist ".secrets\ai.key" (
-  echo [OK] 已找到 .secrets\ai.key
+if exist ".secrets\modelscope.key" (
+  echo [OK] 已找到 .secrets\modelscope.key
 ) else (
-  echo [!!] 没找到 .secrets\ai.key
-  echo      请先创建： .secrets\ai.key ，内容是你的百炼 API Key
+  echo [!!] 没找到 .secrets\modelscope.key
+  echo      请先创建： .secrets\modelscope.key ，内容是你的 ModelScope Access Token
   echo      然后重新双击本文件。
   echo.
   pause
@@ -30,12 +30,12 @@ if errorlevel 1 (
 )
 
 echo [..] 正在启动网关（同时把网页挂在 127.0.0.1:8787）
-echo      每套 17 张，约 8.5 元；用完关掉这个黑窗口即可。
+echo      每套 17 张，魔搭免费额度内 0 元；用完关掉这个黑窗口即可。
 echo.
 
 start "" cmd /c "timeout /t 2 >nul & start http://127.0.0.1:8787/"
 
-node server\gateway.js --port 8787 --provider qwen --model qwen-image-2.0-pro-2026-06-22 --root .
+node server\gateway.js --port 8787 --provider modelscope --model Qwen/Qwen-Image-Edit --root .
 echo.
 echo 网关已停止。
 pause

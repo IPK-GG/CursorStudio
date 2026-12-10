@@ -47,21 +47,40 @@ function parseArgs(argv) {
 
 const args = parseArgs(process.argv);
 const PROVIDER = (args.provider || process.env.AI_PROVIDER || 'mock').toLowerCase();
+function cleanKey(v) {
+  return String(v || '').trim().replace(/^[<"'`]+|[>"'`]+$/g, '').trim();
+}
 function readKey() {
   if (process.env.AI_SKIP_KEY_FILE === '1') return '';
-  if (process.env.AI_API_KEY) return String(process.env.AI_API_KEY).trim();
+  if (process.env.AI_API_KEY) return cleanKey(process.env.AI_API_KEY);
   // 本地开发：把 key 放 .secrets/ai.key（已 gitignore），不用出现在命令行里
   const candidates = [
     path.join(__dirname, '..', '.secrets', 'ai.key'),
     path.join(__dirname, '.secrets', 'ai.key')
   ];
   for (const p of candidates) {
-    try { if (fs.existsSync(p)) return fs.readFileSync(p, 'utf8').trim(); } catch (e) { /* ignore */ }
+    try { if (fs.existsSync(p)) return cleanKey(fs.readFileSync(p, 'utf8')); } catch (e) { /* ignore */ }
   }
   return '';
 }
 
 const API_KEY = readKey();
+
+function readVisionKey() {
+  if (process.env.AI_VISION_API_KEY) return cleanKey(process.env.AI_VISION_API_KEY);
+  const f = path.join(__dirname, '..', '.secrets', 'vision.key');
+  try { if (fs.existsSync(f)) return cleanKey(fs.readFileSync(f, 'utf8')); } catch (e) { /* ignore */ }
+  return API_KEY;
+}
+const VISION_KEY = readVisionKey();
+
+function readModelscopeToken() {
+  if (process.env.AI_MODELSCOPE_TOKEN) return cleanKey(process.env.AI_MODELSCOPE_TOKEN);
+  const f = path.join(__dirname, '..', '.secrets', 'modelscope.key');
+  try { if (fs.existsSync(f)) return cleanKey(fs.readFileSync(f, 'utf8')); } catch (e) { /* ignore */ }
+  return '';
+}
+const MS_TOKEN = readModelscopeToken();
 const MODEL = args.model || process.env.AI_MODEL || '';
 const BASE = (process.env.AI_BASE_URL || '').replace(/\/+$/, '');
 const QUOTA = args.quota || Number(process.env.AI_QUOTA || 60);
@@ -116,6 +135,7 @@ function defaultModel() {
   if (PROVIDER === 'gemini') return 'gemini-2.5-flash-image';
   if (PROVIDER === 'dashscope' || PROVIDER === 'qwen') return 'qwen-image-edit-plus';
   if (PROVIDER === 'volc' || PROVIDER === 'seededit') return 'doubao-seededit-3-0-i2i-250628';
+  if (PROVIDER === 'modelscope' || PROVIDER === 'ms') return 'Qwen/Qwen-Image-Edit';
   return 'mock';
 }
 
@@ -136,11 +156,11 @@ const MIME = {
 /* ------------------------------------------------------------ 提示词设计 */
 
 const POSE_TEXT = {
-  'hold-left': 'The character reaches out to the LEFT with both hands as if holding a large object in front of it',
-  'hold-right': 'The character reaches out to the RIGHT as if holding a large object beside it',
-  'hold-top': 'The character raises both hands above its head as if lifting or carrying something on top',
-  'hold-front': 'The character stands behind and holds a large object right in front of its chest with both arms',
-  'push-forward': 'The character leans forward and pushes something with both hands, energetic running pose',
+  'hold-left': 'The character stands with both hands slightly raised to the LEFT, palms open and empty',
+  'hold-right': 'The character stands with both hands slightly raised to the RIGHT, palms open and empty',
+  'hold-top': 'The character raises both hands above its head, palms open and empty',
+  'hold-front': 'The character stands facing the viewer with both arms slightly bent in front of the chest, hands open and empty',
+  'push-forward': 'The character leans forward in an energetic stance, both hands raised as if cheering, hands empty',
   'side-by-side': 'The character stands beside and supports a large object with one arm, body turned slightly'
 };
 
@@ -384,6 +404,7 @@ function visionModelName() {
   if (VP === 'volc' || VP === 'seededit') return 'doubao-1.5-vision-pro';
   if (VP === 'mock') return 'mock-vision';
   if (VP === 'ollama' || VP === 'local') return 'qwen3-vl:4b-instruct';
+  if (VP === 'zhipu' || VP === 'bigmodel' || VP === 'glm') return 'glm-4.6v-flash';
   return 'qwen3-vl-plus';
 }
 
@@ -391,8 +412,29 @@ async function callVisionInner(req) {
   const VP = String(process.env.AI_VISION_PROVIDER || PROVIDER).toLowerCase();
   const vBase = String(process.env.AI_VISION_BASE_URL || BASE || '').replace(/\/+$/, '');
   const model = visionModelName();
-  const key = API_KEY || (VP === 'ollama' || VP === 'local' ? 'ollama' : '');
+  const key = VISION_KEY || (VP === 'ollama' || VP === 'local' ? 'ollama' : '');
   if (!key) throw new Error('没有配置 AI_API_KEY（本地 Ollama 可设 AI_API_KEY=ollama）');
+
+  if (VP === 'zhipu' || VP === 'bigmodel' || VP === 'glm') {
+    const zBase = (vBase || 'https://open.bigmodel.cn/api/paas/v4').replace(/\/+$/, '');
+    const res = await fetch(zBase + '/chat/completions', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: model,
+        temperature: 0,
+        messages: [{ role: 'user', content: [
+          { type: 'image_url', image_url: { url: req.image } },
+          { type: 'text', text: VISION_PROMPT }
+        ] }]
+      })
+    });
+    const text = await res.text();
+    if (!res.ok) throw new Error('GLM vision HTTP ' + res.status + ': ' + text.slice(0, 300));
+    const j = JSON.parse(text);
+    const msg = ((j.choices || [])[0] || {}).message || {};
+    return typeof msg.content === 'string' ? msg.content : '';
+  }
 
   if (VP === 'openai' || VP === 'ollama' || VP === 'local') {
     const url = (vBase || (VP === 'openai' ? 'https://api.openai.com' : 'http://127.0.0.1:11434')) + '/v1/chat/completions';
@@ -501,6 +543,61 @@ async function callVision(req) {
   };
 }
 
+
+/** 魔搭 ModelScope：Qwen-Image-Edit（异步任务） */
+async function callModelscope(req) {
+  const model = MODEL || 'Qwen/Qwen-Image-Edit';
+  const base = (BASE || 'https://api-inference.modelscope.cn').replace(/\/+$/, '');
+  const submit = await fetch(base + '/v1/images/generations', {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer ' + MS_TOKEN,
+      'Content-Type': 'application/json',
+      'X-ModelScope-Async-Mode': 'true'
+    },
+    body: JSON.stringify({
+      model: model,
+      prompt: buildPrompt(req.pose, req.style, req.hint),
+      image_url: [req.image]
+    })
+  });
+  const submitText = await submit.text();
+  if (!submit.ok) throw new Error('ModelScope HTTP ' + submit.status + ': ' + submitText.slice(0, 300));
+  let taskId = '';
+  try {
+    const j = JSON.parse(submitText);
+    taskId = j.task_id || (j.data && j.data.task_id) || '';
+  } catch (e) { /* ignore */ }
+  if (!taskId) throw new Error('ModelScope 没返回 task_id：' + submitText.slice(0, 200));
+
+  const deadline = Date.now() + 300000;
+  while (Date.now() < deadline) {
+    await sleep(2500);
+    const poll = await fetch(base + '/v1/tasks/' + encodeURIComponent(taskId), {
+      headers: {
+        Authorization: 'Bearer ' + MS_TOKEN,
+        'X-ModelScope-Task-Type': 'image_generation'
+      }
+    });
+    const pollText = await poll.text();
+    if (!poll.ok) throw new Error('ModelScope 轮询 HTTP ' + poll.status + ': ' + pollText.slice(0, 200));
+    let j;
+    try { j = JSON.parse(pollText); } catch (e) { continue; }
+    const status = String(j.task_status || j.status || '').toUpperCase();
+    if (status === 'SUCCEED' || status === 'SUCCESS') {
+      const imgs = j.output_images || j.output_images_url || (j.output && (j.output.images || j.output.images_url)) || [];
+      const first = Array.isArray(imgs) ? imgs[0] : imgs;
+      if (!first) throw new Error('ModelScope 成功但没返回图片');
+      return [{ mime: 'image/png', dataUrl: await imageFromAny(typeof first === 'string' ? first : first.url) }];
+    }
+    if (status && status !== 'RUNNING' && status !== 'PENDING') console.log('  ModelScope 状态：' + status + ' 已等 ' + Math.round((Date.now() - deadline + 300000) / 1000) + 's');
+    if (status === 'FAILED' || status === 'FAIL') {
+      throw new Error('ModelScope 任务失败：' + (j.error || j.message || pollText.slice(0, 200)));
+    }
+  }
+  throw new Error('ModelScope 超时（5 分钟）');
+}
+
 async function callProvider(req) {
   if (PROVIDER === 'mock') return callMock(req);
   await pace();
@@ -513,6 +610,7 @@ async function callProviderInner(req) {
   if (PROVIDER === 'gemini') return callGemini(req);
   if (PROVIDER === 'dashscope' || PROVIDER === 'qwen') return callDashScope(req);
   if (PROVIDER === 'volc' || PROVIDER === 'seededit') return callVolc(req);
+  if (PROVIDER === 'modelscope' || PROVIDER === 'ms') return callModelscope(req);
   throw new Error('不支持的供应商：' + PROVIDER);
 }
 
@@ -646,12 +744,15 @@ const server = http.createServer((req, res) => {
       used: state.used,
       cacheHits: state.cacheHits,
       quota: QUOTA,
-      pricePerImage: PRICE,
+      pricePerImage: (PROVIDER === 'modelscope' || PROVIDER === 'ms') ? 0 : PRICE,
       dailyBudget: DAILY_BUDGET,
       todaySpend: loadSpend().spend,
       todayCalls: loadSpend().calls,
       modelLabel: defaultModel(),
       visionModel: visionModelName(),
+      visionProvider: String(process.env.AI_VISION_PROVIDER || PROVIDER).toLowerCase(),
+      visionHasKey: !!VISION_KEY,
+      modelscopeToken: !!MS_TOKEN,
       startedAt: state.startedAt,
       lastError: state.lastError
     });
